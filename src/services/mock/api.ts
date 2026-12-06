@@ -7,6 +7,7 @@ import type {
   AnalyzeJob,
   Book,
   Chapter,
+  ChapterSnapshot,
   ChapterSummary,
   Character,
   CharacterFact,
@@ -26,6 +27,7 @@ import type {
   Job,
   QueryResponse,
   RelatedClue,
+  ResourceBalance,
   SaveContentResult,
   Setting,
   SettingInput,
@@ -288,6 +290,177 @@ function sortedChapters(bookId: string): Chapter[] {
   return Object.values(state.chapters)
     .filter((chapter) => chapter.book_id === bookId)
     .sort((a, b) => a.sort_order - b.sort_order)
+}
+
+/** 演示用流水：首位人物的银元为负余额，第一个设定持有通行许可 */
+interface DemoResourceSeed {
+  holder_type: 'character' | 'setting'
+  holder_id: string
+  holder_name: string
+  item: string
+  unit: string
+  chapter_id: string
+  delta: number
+  reason: string
+  evidence_quote: string
+}
+
+function demoResourceSeeds(bookId: string): DemoResourceSeed[] {
+  const character = state.characters.find((item) => item.book_id === bookId)
+  const setting = state.settings.find((item) => item.book_id === bookId)
+  const [first, second] = sortedChapters(bookId)
+  const seeds: DemoResourceSeed[] = []
+  if (character && first) {
+    seeds.push(
+      {
+        holder_type: 'character',
+        holder_id: character.id,
+        holder_name: character.name,
+        item: '银元',
+        unit: '枚',
+        chapter_id: first.id,
+        delta: -5,
+        reason: '向老周买下旧船票',
+        evidence_quote: '钥匙磨得发亮，齿痕却比寻常的深。',
+      },
+      {
+        holder_type: 'character',
+        holder_id: character.id,
+        holder_name: character.name,
+        item: '银元',
+        unit: '枚',
+        chapter_id: (second ?? first).id,
+        delta: 2,
+        reason: '替人修好旧录音笔',
+        evidence_quote: '录音里只有潮声，和一段很长的沉默。',
+      },
+    )
+  }
+  if (setting && first) {
+    seeds.push({
+      holder_type: 'setting',
+      holder_id: setting.id,
+      holder_name: setting.name,
+      item: '通行许可',
+      unit: '份',
+      chapter_id: first.id,
+      delta: 1,
+      reason: '港务局发放给码头的通行许可',
+      evidence_quote: '',
+    })
+  }
+  return seeds
+}
+
+function aggregateResources(
+  bookId: string,
+  asOfChapter: number | undefined,
+  holder?: { type: 'character' | 'setting'; id: string },
+): ResourceBalance[] {
+  const limit = asOfChapter ?? sortedChapters(bookId).length
+  const groups = new Map<string, ResourceBalance>()
+  for (const seed of demoResourceSeeds(bookId)) {
+    const chapter = state.chapters[seed.chapter_id]
+    if (!chapter || chapter.sort_order > limit) continue
+    if (holder && (seed.holder_type !== holder.type || seed.holder_id !== holder.id)) continue
+
+    const key = `${seed.holder_type}|${seed.holder_id}|${seed.item}`
+    const group = groups.get(key) ?? {
+      holder_type: seed.holder_type,
+      holder_id: seed.holder_id,
+      holder_name: seed.holder_name,
+      item: seed.item,
+      unit: seed.unit,
+      balance: 0,
+      latest_chapter_id: '',
+      latest_chapter_title: '',
+      latest_chapter_sort_order: 0,
+      latest_evidence: '',
+      flows: [],
+    }
+    group.balance = Math.round((group.balance + seed.delta) * 1e6) / 1e6
+    if (seed.unit) group.unit = seed.unit
+    group.latest_chapter_id = seed.chapter_id
+    group.latest_chapter_title = chapter.title
+    group.latest_chapter_sort_order = chapter.sort_order
+    group.latest_evidence = seed.evidence_quote
+    group.flows.push({
+      id: `${key}-${group.flows.length + 1}`,
+      chapter_id: seed.chapter_id,
+      chapter_title: chapter.title,
+      chapter_sort_order: chapter.sort_order,
+      delta: seed.delta,
+      unit: seed.unit,
+      reason: seed.reason,
+      evidence_quote: seed.evidence_quote,
+      created_at: '',
+    })
+    groups.set(key, group)
+  }
+  return [...groups.values()].sort(
+    (a, b) => a.holder_name.localeCompare(b.holder_name, 'zh') || a.item.localeCompare(b.item, 'zh'),
+  )
+}
+
+const SEVERITY_TO_BACKEND: Record<Issue['severity'], string> = { high: 'error', medium: 'warning', low: 'info' }
+
+/** 按章节即时计算一份状态；source=snapshot 用于模拟“分析后的快照” */
+function buildMockSnapshot(bookId: string, chapter: Chapter, source: ChapterSnapshot['source']): ChapterSnapshot {
+  const characters = state.characters
+    .filter((item) => item.book_id === bookId)
+    .map((character) => ({
+      id: character.id,
+      name: character.name,
+      aliases: character.aliases,
+      description: character.description,
+      facts: character.facts
+        .filter(
+          (fact) =>
+            fact.valid_from_chapter <= chapter.sort_order &&
+            (fact.valid_to_chapter === null || fact.valid_to_chapter >= chapter.sort_order),
+        )
+        .map((fact) => ({
+          id: fact.id,
+          attribute: fact.attribute,
+          value: fact.value,
+          valid_from_chapter: fact.valid_from_chapter,
+          valid_to_chapter: fact.valid_to_chapter,
+          source_chapter_id: fact.source_chapter_id,
+          source_excerpt: '',
+        })),
+    }))
+
+  const issues = state.issues[chapter.id] ?? []
+  const by_type: Record<string, number> = {}
+  const by_severity: Record<string, number> = {}
+  for (const issue of issues) {
+    by_type[issue.type] = (by_type[issue.type] ?? 0) + 1
+    const severity = SEVERITY_TO_BACKEND[issue.severity]
+    by_severity[severity] = (by_severity[severity] ?? 0) + 1
+  }
+
+  return {
+    source,
+    book_id: bookId,
+    chapter_id: chapter.id,
+    chapter_sort_order: chapter.sort_order,
+    generated_at: new Date().toISOString(),
+    characters,
+    relations: clone(SEED_RELATIONS.filter((item) => item.book_id === bookId)),
+    // 快照里的账本是分析时点的旧数据，界面用实时接口，这里保持空数组以贴近真实后端
+    resources: [],
+    foreshadowings: state.foreshadowings
+      .filter((item) => item.book_id === bookId && (item.status === 'open' || item.status === 'in_progress'))
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        description: '',
+        status: item.status,
+        planned_payoff: item.planned_payoff,
+        planted_chapter_id: item.planted_chapter_id,
+      })),
+    issues: { total: issues.length, by_type, by_severity },
+  }
 }
 
 /** 分析完成时把 issue 重新锚定到当前正文，并保留用户已经处理过的状态 */
@@ -604,5 +777,32 @@ export const mockApi: MoJianApi = {
         excerpt: hit.text,
       })),
     }
+  },
+
+  async listBookResources(bookId: string, asOfChapter?: number) {
+    await delay(140)
+    return aggregateResources(bookId, asOfChapter)
+  },
+
+  async listCharacterResources(characterId: string, asOfChapter?: number) {
+    await delay(140)
+    const character = state.characters.find((item) => item.id === characterId)
+    if (!character) throw new Error(`人物不存在：${characterId}`)
+    return aggregateResources(character.book_id, asOfChapter, { type: 'character', id: characterId })
+  },
+
+  async getChapterSnapshot(chapterId: string) {
+    await delay(140)
+    const chapter = requireChapter(chapterId)
+    // 只有第一章视为分析过，其余返回 null，让面板走 /state 兜底
+    if (chapter.sort_order !== 1) return null
+    return clone(buildMockSnapshot(chapter.book_id, chapter, 'snapshot'))
+  },
+
+  async getBookState(bookId: string, atChapter: number) {
+    await delay(140)
+    const chapter = sortedChapters(bookId).find((item) => item.sort_order === atChapter)
+    if (!chapter) throw new Error('该章节不存在')
+    return buildMockSnapshot(bookId, chapter, 'computed')
   },
 }

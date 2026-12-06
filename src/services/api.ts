@@ -6,6 +6,7 @@ import type {
   AnalyzeJob,
   Book,
   Chapter,
+  ChapterSnapshot,
   ChapterSummary,
   Character,
   CharacterFact,
@@ -24,6 +25,7 @@ import type {
   IssueStatus,
   Job,
   QueryResponse,
+  ResourceBalance,
   SaveContentResult,
   Setting,
   SettingInput,
@@ -77,8 +79,16 @@ export interface MoJianApi {
   updateForeshadowing(foreshadowingId: string, patch: ForeshadowingPatch): Promise<Foreshadowing>
 
   // 时间线与问答
+  // 时间线
   getTimeline(bookId: string): Promise<TimelineEvent[]>
   query(bookId: string, question: string): Promise<QueryResponse>
+
+  // 资源账本与章节状态
+  listBookResources(bookId: string, asOfChapter?: number): Promise<ResourceBalance[]>
+  listCharacterResources(characterId: string, asOfChapter?: number): Promise<ResourceBalance[]>
+  /** 分析前没有快照时后端返回 404，这里转成 null，交给调用方走 /state 兜底 */
+  getChapterSnapshot(chapterId: string): Promise<ChapterSnapshot | null>
+  getBookState(bookId: string, atChapter: number): Promise<ChapterSnapshot>
 }
 
 const apiBase = import.meta.env.VITE_API_BASE as string | undefined

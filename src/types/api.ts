@@ -68,6 +68,7 @@ export type IssueType =
   | 'repetition'
   | 'pov'
   | 'foreshadow_suggestion'
+  | 'resource'
 
 export type IssueStatus = 'open' | 'ignored' | 'dismissed_false_positive' | 'resolved'
 
@@ -253,4 +254,88 @@ export interface Citation {
 export interface QueryResponse {
   answer: string
   citations: Citation[]
+}
+
+/** 资源账本里的一条变动（GET /books/{id}/resources、/characters/{id}/resources、快照 resources[].flows） */
+export interface ResourceFlow {
+  id: string
+  chapter_id: string
+  chapter_title: string
+  chapter_sort_order: number
+  /** 增减量：正数为获得，负数为消耗 */
+  delta: number
+  unit: string
+  reason: string
+  evidence_quote: string
+  created_at: string
+}
+
+/** 某个持有者某种物品的余额与流水 */
+export interface ResourceBalance {
+  /** 持有者类型：人物或设定（地点/势力等） */
+  holder_type: 'character' | 'setting'
+  holder_id: string
+  holder_name: string
+  item: string
+  unit: string
+  balance: number
+  /** 最近一次变动所在章节 */
+  latest_chapter_id: string
+  latest_chapter_title: string
+  latest_chapter_sort_order: number
+  latest_evidence: string
+  flows: ResourceFlow[]
+}
+
+/** 快照里的事实：比人物详情多一段来源摘录 */
+export interface SnapshotFact {
+  id: string
+  attribute: string
+  value: string
+  valid_from_chapter: number
+  valid_to_chapter: number | null
+  source_chapter_id: string
+  source_excerpt: string
+}
+
+export interface SnapshotCharacter {
+  id: string
+  name: string
+  aliases: string[]
+  description: string
+  /** 截至快照章节仍有效的事实 */
+  facts: SnapshotFact[]
+}
+
+export interface SnapshotForeshadowing {
+  id: string
+  title: string
+  description: string
+  status: ForeshadowStatus
+  planned_payoff: string
+  planted_chapter_id: string
+}
+
+export interface SnapshotIssueStats {
+  total: number
+  by_type: Record<string, number>
+  by_severity: Record<string, number>
+}
+
+/**
+ * 章节状态：GET /chapters/{id}/snapshot 与 GET /books/{id}/state 共用同一形状。
+ * source=snapshot 表示读的是分析时落库的快照，computed 表示按历史即时计算。
+ */
+export interface ChapterSnapshot {
+  source: 'snapshot' | 'computed'
+  book_id: string
+  chapter_id: string
+  chapter_sort_order: number
+  generated_at: string
+  characters: SnapshotCharacter[]
+  relations: CharacterRelation[]
+  resources: ResourceBalance[]
+  /** 仅未回收（open / in_progress）的伏笔 */
+  foreshadowings: SnapshotForeshadowing[]
+  issues: SnapshotIssueStats
 }

@@ -36,6 +36,8 @@ describe('未知 issue 类型兜底', () => {
     expect(resolveIssueVisual('timeline')).toBe('error')
     expect(resolveIssueVisual('repetition')).toBe('info')
     expect(resolveIssueVisual('foreshadow_suggestion')).toBe('foreshadow')
+    expect(resolveIssueVisual('resource')).toBe('error')
+    expect(resolveIssueLabel('resource')).toBe('资源矛盾')
     expect(resolveIssueLabel('pov')).toBe('视角越界')
     expect(resolveIssueLabel('foreshadow_suggestion')).toBe('疑似伏笔')
   })

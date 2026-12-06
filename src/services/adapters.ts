@@ -8,6 +8,7 @@
 import type {
   Book,
   Chapter,
+  ChapterSnapshot,
   ChapterSummary,
   Character,
   CharacterFact,
@@ -26,6 +27,7 @@ import type {
   Job,
   JobStatus,
   QueryResponse,
+  ResourceBalance,
   Setting,
   TimelineEvent,
 } from '../types/api'
@@ -157,6 +159,75 @@ export interface BackendTimelineGroup {
 export interface BackendQuery {
   answer: string
   citations: { chapter_id: number; start_offset: number; end_offset: number; excerpt: string }[]
+}
+
+/** GET /books/{id}/resources 与 /characters/{id}/resources 的单项 */
+export interface BackendResourceFlow {
+  id: number
+  chapter_id: number
+  chapter_title: string
+  chapter_sort_order: number
+  delta: number
+  unit: string
+  reason: string
+  evidence_quote: string
+  created_at: string
+}
+
+export interface BackendResource {
+  holder_type: string
+  holder_id: number
+  holder_name: string
+  item: string
+  unit: string
+  balance: number
+  latest_chapter_id: number | null
+  latest_chapter_title: string
+  latest_chapter_sort_order: number | null
+  latest_evidence: string
+  flows: BackendResourceFlow[]
+}
+
+/** 快照接口里的人物事实比人物详情多一段来源摘录 */
+export interface BackendSnapshotFact {
+  id: number
+  attribute: string
+  value: string
+  valid_from_chapter: number
+  valid_to_chapter: number | null
+  source_chapter_id: number | null
+  source_excerpt?: string
+}
+
+export interface BackendSnapshotCharacter {
+  id: number
+  name: string
+  aliases: string[]
+  description: string
+  facts?: BackendSnapshotFact[]
+}
+
+export interface BackendSnapshotForeshadow {
+  id: number
+  title: string
+  description: string
+  status: string
+  expected_payoff: string
+  planted_chapter_id: number | null
+}
+
+/** GET /chapters/{id}/snapshot 与 GET /books/{id}/state 共用 */
+export interface BackendSnapshot {
+  book_id: number
+  chapter_id: number
+  chapter_sort_order: number
+  generated_at: string
+  characters: BackendSnapshotCharacter[]
+  relations: BackendRelation[]
+  resources: BackendResource[]
+  foreshadowings: BackendSnapshotForeshadow[]
+  issues: { total: number; by_type: Record<string, number>; by_severity: Record<string, number> }
+  source?: string
 }
 
 /** 后端 severity 为 error | warning | info，前端按 高/中/低 展示 */
@@ -357,4 +428,72 @@ export function mapQuery(raw: BackendQuery): QueryResponse {
     excerpt: item.excerpt,
   }))
   return { answer: raw.answer, citations }
+}
+
+/** 资源余额：余额与流水都用数字直传，id 统一转字符串 */
+export function mapResource(raw: BackendResource): ResourceBalance {
+  return {
+    holder_type: raw.holder_type === 'setting' ? 'setting' : 'character',
+    holder_id: asId(raw.holder_id),
+    holder_name: raw.holder_name || '未知',
+    item: raw.item,
+    unit: raw.unit ?? '',
+    balance: Number(raw.balance ?? 0),
+    latest_chapter_id: asId(raw.latest_chapter_id),
+    latest_chapter_title: raw.latest_chapter_title ?? '',
+    latest_chapter_sort_order: raw.latest_chapter_sort_order ?? 0,
+    latest_evidence: raw.latest_evidence ?? '',
+    flows: (raw.flows ?? []).map((flow) => ({
+      id: asId(flow.id),
+      chapter_id: asId(flow.chapter_id),
+      chapter_title: flow.chapter_title ?? '',
+      chapter_sort_order: flow.chapter_sort_order ?? 0,
+      delta: Number(flow.delta ?? 0),
+      unit: flow.unit ?? '',
+      reason: flow.reason ?? '',
+      evidence_quote: flow.evidence_quote ?? '',
+      created_at: flow.created_at ?? '',
+    })),
+  }
+}
+
+/** 章节状态：快照与即时计算形状一致，靠 source 区分来源 */
+export function mapSnapshot(raw: BackendSnapshot): ChapterSnapshot {
+  return {
+    source: raw.source === 'computed' ? 'computed' : 'snapshot',
+    book_id: asId(raw.book_id),
+    chapter_id: asId(raw.chapter_id),
+    chapter_sort_order: raw.chapter_sort_order,
+    generated_at: raw.generated_at ?? '',
+    characters: (raw.characters ?? []).map((character) => ({
+      id: asId(character.id),
+      name: character.name,
+      aliases: character.aliases ?? [],
+      description: character.description ?? '',
+      facts: (character.facts ?? []).map((fact) => ({
+        id: asId(fact.id),
+        attribute: fact.attribute,
+        value: fact.value,
+        valid_from_chapter: fact.valid_from_chapter,
+        valid_to_chapter: fact.valid_to_chapter,
+        source_chapter_id: asId(fact.source_chapter_id),
+        source_excerpt: fact.source_excerpt ?? '',
+      })),
+    })),
+    relations: (raw.relations ?? []).map(mapRelation),
+    resources: (raw.resources ?? []).map(mapResource),
+    foreshadowings: (raw.foreshadowings ?? []).map((item) => ({
+      id: asId(item.id),
+      title: item.title,
+      description: item.description ?? '',
+      status: FORESHADOW_STATUS_FROM_BACKEND[item.status] ?? 'open',
+      planned_payoff: item.expected_payoff ?? '',
+      planted_chapter_id: asId(item.planted_chapter_id),
+    })),
+    issues: {
+      total: raw.issues?.total ?? 0,
+      by_type: raw.issues?.by_type ?? {},
+      by_severity: raw.issues?.by_severity ?? {},
+    },
+  }
 }

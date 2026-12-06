@@ -99,36 +99,39 @@ export function RightPanel() {
         </div>
       ) : (
         <>
-          <div role="tablist" aria-label="辅助面板" className="flex shrink-0 items-center gap-1 border-b border-border px-2 pt-2">
-            {tabs.map((tab, index) => {
-              const Icon = tab.icon
-              const active = tab.id === currentTab
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  id={`tab-${tab.id}`}
-                  aria-selected={active}
-                  aria-controls={`panel-${tab.id}`}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => setActiveTab(tab.id)}
-                  onKeyDown={(event) => handleTabKeyDown(event, index)}
-                  className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1 py-2 text-[13px] whitespace-nowrap ${
-                    active ? 'bg-bg text-ink shadow-panel' : 'text-muted hover:bg-hover hover:text-ink'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {tab.label}
-                </button>
-              )
-            })}
+          <div className="relative shrink-0 border-b border-border px-2 pt-2">
+            {/* 面板多了以后换行排布，保证每个标签都能看到；折叠按钮固定在右上 */}
+            <div role="tablist" aria-label="辅助面板" className="flex flex-wrap items-center gap-1 pr-9">
+              {tabs.map((tab, index) => {
+                const Icon = tab.icon
+                const active = tab.id === currentTab
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`tab-${tab.id}`}
+                    aria-selected={active}
+                    aria-controls={`panel-${tab.id}`}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => setActiveTab(tab.id)}
+                    onKeyDown={(event) => handleTabKeyDown(event, index)}
+                    className={`flex w-[68px] items-center justify-center gap-1 rounded-md px-1.5 py-2 text-[13px] whitespace-nowrap ${
+                      active ? 'bg-bg text-ink shadow-panel' : 'text-muted hover:bg-hover hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {tab.label}
+                  </button>
+                )
+              })}
+            </div>
             <button
               type="button"
               title="折叠面板"
               aria-label="折叠面板"
               onClick={() => setCollapsed(true)}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
+              className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
             >
               <PanelRightClose className="h-4 w-4" />
             </button>

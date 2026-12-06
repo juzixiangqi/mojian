@@ -1,12 +1,15 @@
 /** 人物 Tab：列表 / 关系图谱两种视图 → 详情（基本信息 + 事实时间线 + 出场章节 + 关系） */
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
+import { api } from '../../services/api'
 import { useBookStore } from '../../store/useBookStore'
 import { useCharacterStore } from '../../store/useCharacterStore'
 import { jumpToText } from '../../store/useJumpStore'
-import type { Character, CharacterFact } from '../../types/api'
+import type { Character, CharacterFact, ResourceBalance } from '../../types/api'
 import { chapterOrdinal, chapterTitle, useChapterMap } from '../../utils/chapters'
+import { toMessage } from '../../utils/format'
 import { EmptyState } from '../common/EmptyState'
+import { ResourceList } from '../common/ResourceList'
 import { CharacterGraph } from './CharacterGraph'
 
 const FIELD_CLASS =
@@ -149,6 +152,8 @@ function CharacterDetail({ character }: { character: Character }) {
     to: '',
   })
   const [confirmingFactId, setConfirmingFactId] = useState<string | null>(null)
+  const [resources, setResources] = useState<ResourceBalance[] | null>(null)
+  const [resourceError, setResourceError] = useState<string | null>(null)
 
   /** 详情刷新（修正成功）或切换人物时收起编辑态，避免旧草稿落在新数据上 */
   useEffect(() => {
@@ -159,6 +164,24 @@ function CharacterDetail({ character }: { character: Character }) {
     setConfirmingFactId(null)
     clearMutationError()
   }, [character, clearMutationError])
+
+  /** 名下资源按当前章取余额；加载失败也要让作者看到原因 */
+  useEffect(() => {
+    let cancelled = false
+    setResourceError(null)
+    setResources(null)
+    void api
+      .listCharacterResources(character.id, currentSortOrder)
+      .then((list) => {
+        if (!cancelled) setResources(list)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setResourceError(toMessage(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [character.id, currentSortOrder])
 
   const facts = [...character.facts].sort((a, b) => a.valid_from_chapter - b.valid_from_chapter)
 
@@ -428,6 +451,20 @@ function CharacterDetail({ character }: { character: Character }) {
             </ul>
           )}
         </section>
+
+        {resourceError ? (
+          <section className="mt-6">
+            <h3 className="text-[12px] text-muted">名下资源</h3>
+            <p className="mt-2 text-[12px] leading-relaxed text-error">{resourceError}</p>
+          </section>
+        ) : resources && resources.length > 0 ? (
+          <section className="mt-6">
+            <h3 className="text-[12px] text-muted">名下资源</h3>
+            <div className="mt-2">
+              <ResourceList items={resources} showHolder={false} />
+            </div>
+          </section>
+        ) : null}
 
         <section className="mt-6">
           <h3 className="text-[12px] text-muted">出场章节</h3>

@@ -7,6 +7,7 @@ import type {
   AnalyzeJob,
   Book,
   Chapter,
+  ChapterSnapshot,
   ChapterSummary,
   Character,
   CharacterFact,
@@ -25,6 +26,7 @@ import type {
   IssueStatus,
   Job,
   QueryResponse,
+  ResourceBalance,
   SaveContentResult,
   Setting,
   SettingInput,
@@ -45,7 +47,9 @@ import {
   mapJob,
   mapQuery,
   mapRelation,
+  mapResource,
   mapSetting,
+  mapSnapshot,
   mapTimeline,
   toForeshadowingBody,
   type BackendBook,
@@ -57,7 +61,9 @@ import {
   type BackendJob,
   type BackendQuery,
   type BackendRelation,
+  type BackendResource,
   type BackendSetting,
+  type BackendSnapshot,
   type BackendTimelineGroup,
 } from './adapters'
 
@@ -197,4 +203,28 @@ export const httpApi: MoJianApi = {
     mapTimeline(await request<BackendTimelineGroup[]>(`/books/${bookId}/timeline`)),
   query: async (bookId: string, question: string): Promise<QueryResponse> =>
     mapQuery(await post<BackendQuery>(`/books/${bookId}/query`, { question })),
+
+  listBookResources: async (bookId: string, asOfChapter?: number): Promise<ResourceBalance[]> =>
+    (
+      await request<BackendResource[]>(
+        `/books/${bookId}/resources${query({ as_of_chapter: asOfChapter })}`,
+      )
+    ).map(mapResource),
+  listCharacterResources: async (characterId: string, asOfChapter?: number): Promise<ResourceBalance[]> =>
+    (
+      await request<BackendResource[]>(
+        `/characters/${characterId}/resources${query({ as_of_chapter: asOfChapter })}`,
+      )
+    ).map(mapResource),
+  getChapterSnapshot: async (chapterId: string): Promise<ChapterSnapshot | null> => {
+    const response = await fetch(`${base}/chapters/${chapterId}/snapshot`)
+    // 分析前没有快照：不当作错误，交给调用方用 /state 兜底
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error(await toErrorMessage(response))
+    return mapSnapshot((await response.json()) as BackendSnapshot)
+  },
+  getBookState: async (bookId: string, atChapter: number): Promise<ChapterSnapshot> =>
+    mapSnapshot(
+      await request<BackendSnapshot>(`/books/${bookId}/state${query({ at_chapter: atChapter })}`),
+    ),
 }

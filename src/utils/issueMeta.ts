@@ -7,6 +7,7 @@ export const ISSUE_TYPE_LABEL: Record<IssueType, string> = {
   fact_conflict: '事实矛盾',
   logic: '逻辑疑点',
   timeline: '时间线冲突',
+  resource: '资源矛盾',
   repetition: '重复表达',
   pov: '视角越界',
   foreshadow_suggestion: '疑似伏笔',
@@ -16,6 +17,8 @@ export const ISSUE_VISUAL: Record<IssueType, IssueVisual> = {
   fact_conflict: 'error',
   logic: 'warning',
   timeline: 'error',
+  // 资源矛盾与事实矛盾同级：都是正文与已知设定正面冲突
+  resource: 'error',
   repetition: 'info',
   pov: 'info',
   foreshadow_suggestion: 'foreshadow',

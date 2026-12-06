@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BackendBook, BackendChapter, BackendCharacter, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendSetting, BackendTimelineGroup, BackendForeshadow } from './adapters'
+import type { BackendBook, BackendChapter, BackendCharacter, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
 import {
   asId,
   mapBook,
@@ -11,7 +11,9 @@ import {
   mapJob,
   mapQuery,
   mapRelation,
+  mapResource,
   mapSetting,
+  mapSnapshot,
   mapTimeline,
   toForeshadowingBody,
 } from './adapters'
@@ -233,5 +235,183 @@ describe('问答映射', () => {
       citations: [{ chapter_id: '3', start_offset: 0, end_offset: 4, excerpt: '潮汐表' }],
     })
     expect(mapQuery({ answer: '找不到', citations: [] }).citations).toEqual([])
+  })
+})
+
+const resource: BackendResource = {
+  holder_type: 'character',
+  holder_id: 1,
+  holder_name: '沈砚',
+  item: '银元',
+  unit: '枚',
+  balance: -3,
+  latest_chapter_id: 2,
+  latest_chapter_title: '第二章 旧灯塔',
+  latest_chapter_sort_order: 2,
+  latest_evidence: '录音里只有潮声',
+  flows: [
+    {
+      id: 31,
+      chapter_id: 1,
+      chapter_title: '第一章 潮汐表',
+      chapter_sort_order: 1,
+      delta: -5,
+      unit: '枚',
+      reason: '买下旧船票',
+      evidence_quote: '钥匙磨得发亮',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: 32,
+      chapter_id: 2,
+      chapter_title: '第二章 旧灯塔',
+      chapter_sort_order: 2,
+      delta: 2,
+      unit: '枚',
+      reason: '修好录音笔',
+      evidence_quote: '录音里只有潮声',
+      created_at: '2026-01-02T00:00:00Z',
+    },
+  ],
+}
+
+const snapshot: BackendSnapshot = {
+  book_id: 7,
+  chapter_id: 3,
+  chapter_sort_order: 1,
+  generated_at: '2026-01-02T00:00:00Z',
+  characters: [
+    {
+      id: 1,
+      name: '沈砚',
+      aliases: ['档案员'],
+      description: '灯塔档案员',
+      facts: [
+        {
+          id: 14,
+          attribute: '伤势',
+          value: '左肩有旧伤',
+          valid_from_chapter: 1,
+          valid_to_chapter: null,
+          source_chapter_id: 1,
+          source_excerpt: '换左肩的绷带',
+        },
+      ],
+    },
+  ],
+  relations: [relation],
+  resources: [resource],
+  foreshadowings: [
+    { id: 9, title: '铜钥匙', description: '', status: 'advancing', expected_payoff: '打开档案室', planted_chapter_id: 3 },
+  ],
+  issues: { total: 2, by_type: { resource: 1, logic: 1 }, by_severity: { error: 1, warning: 1 } },
+}
+
+describe('资源账本映射', () => {
+  it('id 转字符串，余额与流水原样保留', () => {
+    const mapped = mapResource(resource)
+    expect(mapped).toEqual({
+      holder_type: 'character',
+      holder_id: '1',
+      holder_name: '沈砚',
+      item: '银元',
+      unit: '枚',
+      balance: -3,
+      latest_chapter_id: '2',
+      latest_chapter_title: '第二章 旧灯塔',
+      latest_chapter_sort_order: 2,
+      latest_evidence: '录音里只有潮声',
+      flows: [
+        {
+          id: '31',
+          chapter_id: '1',
+          chapter_title: '第一章 潮汐表',
+          chapter_sort_order: 1,
+          delta: -5,
+          unit: '枚',
+          reason: '买下旧船票',
+          evidence_quote: '钥匙磨得发亮',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: '32',
+          chapter_id: '2',
+          chapter_title: '第二章 旧灯塔',
+          chapter_sort_order: 2,
+          delta: 2,
+          unit: '枚',
+          reason: '修好录音笔',
+          evidence_quote: '录音里只有潮声',
+          created_at: '2026-01-02T00:00:00Z',
+        },
+      ],
+    })
+  })
+
+  it('缺失的最近章节与流水字段有兜底', () => {
+    const mapped = mapResource({
+      ...resource,
+      holder_name: '',
+      unit: '',
+      latest_chapter_id: null,
+      latest_chapter_title: '',
+      latest_chapter_sort_order: null,
+      latest_evidence: '',
+      flows: [],
+    })
+    expect(mapped.holder_name).toBe('未知')
+    expect(mapped.latest_chapter_id).toBe('')
+    expect(mapped.latest_chapter_sort_order).toBe(0)
+    expect(mapped.flows).toEqual([])
+    // 后端只会给 character | setting，异常值按人物处理
+    expect(mapResource({ ...resource, holder_type: 'other' }).holder_type).toBe('character')
+    expect(mapResource({ ...resource, holder_type: 'setting' }).holder_type).toBe('setting')
+  })
+})
+
+describe('章节快照映射', () => {
+  it('source 区分快照与即时计算，缺省按快照处理', () => {
+    expect(mapSnapshot(snapshot).source).toBe('snapshot')
+    expect(mapSnapshot({ ...snapshot, source: 'snapshot' }).source).toBe('snapshot')
+    expect(mapSnapshot({ ...snapshot, source: 'computed' }).source).toBe('computed')
+  })
+
+  it('人物事实、关系、资源、未回收伏笔与问题统计全部映射', () => {
+    const mapped = mapSnapshot(snapshot)
+    expect(mapped.book_id).toBe('7')
+    expect(mapped.chapter_id).toBe('3')
+    expect(mapped.characters[0].facts[0]).toEqual({
+      id: '14',
+      attribute: '伤势',
+      value: '左肩有旧伤',
+      valid_from_chapter: 1,
+      valid_to_chapter: null,
+      source_chapter_id: '1',
+      source_excerpt: '换左肩的绷带',
+    })
+    expect(mapped.relations.map((item) => item.id)).toEqual(['5'])
+    expect(mapped.resources[0].balance).toBe(-3)
+    expect(mapped.foreshadowings[0].status).toBe('in_progress')
+    expect(mapped.foreshadowings[0].planned_payoff).toBe('打开档案室')
+    expect(mapped.issues).toEqual({
+      total: 2,
+      by_type: { resource: 1, logic: 1 },
+      by_severity: { error: 1, warning: 1 },
+    })
+  })
+
+  it('数组与统计缺失时给空值，不抛错', () => {
+    const mapped = mapSnapshot({
+      ...snapshot,
+      characters: [{ id: 1, name: '沈砚', aliases: [], description: '' }],
+      relations: [],
+      resources: [],
+      foreshadowings: [],
+      issues: undefined as unknown as BackendSnapshot['issues'],
+    })
+    expect(mapped.characters[0].facts).toEqual([])
+    expect(mapped.resources).toEqual([])
+    expect(mapped.foreshadowings).toEqual([])
+    expect(mapped.issues).toEqual({ total: 0, by_type: {}, by_severity: {} })
   })
 })
