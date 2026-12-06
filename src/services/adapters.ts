@@ -12,6 +12,7 @@ import type {
   Book,
   Chapter,
   ChapterAnalysisStatus,
+  ChapterDigest,
   ChapterSnapshot,
   CheckupChapterReport,
   CheckupReport,
@@ -122,6 +123,17 @@ export interface BackendBatchAnalyzeJob {
   skipped: number
 }
 
+export interface BackendChapterDigest {
+  chapter_id: number
+  book_id: number
+  summary: string
+  key_events: string[]
+  characters: { name: string; change: string }[]
+  open_threads: string[]
+  generated_at: string
+  stale: boolean
+}
+
 export interface BackendCheckupTopIssue {
   id: number
   type: string
@@ -145,6 +157,8 @@ export interface BackendCheckupChapter {
   open_issues: number
   by_severity: Record<string, number>
   by_type: Record<string, number>
+  summary?: string | null
+  summary_stale?: boolean
   top_issues: BackendCheckupTopIssue[]
 }
 
@@ -386,6 +400,23 @@ export function mapChapter(raw: BackendChapter): Chapter {
   return { ...mapChapterSummary(raw), content: raw.content ?? '' }
 }
 
+/** 章节摘要：数组与人物变化兜底，id 转字符串 */
+export function mapChapterDigest(raw: BackendChapterDigest): ChapterDigest {
+  return {
+    chapter_id: asId(raw.chapter_id),
+    book_id: asId(raw.book_id),
+    summary: raw.summary ?? '',
+    key_events: raw.key_events ?? [],
+    characters: (raw.characters ?? []).map((character) => ({
+      name: character.name ?? '',
+      change: character.change ?? '',
+    })),
+    open_threads: raw.open_threads ?? [],
+    generated_at: raw.generated_at ?? '',
+    stale: Boolean(raw.stale),
+  }
+}
+
 export function mapIssue(raw: BackendIssue): Issue {
   const evidence: IssueEvidence[] = (raw.evidence ?? []).map((item) => ({
     chapter_id: asId(item.chapter_id),
@@ -536,6 +567,8 @@ export function mapCheckupReport(raw: BackendCheckupReport): CheckupReport {
         open_issues: chapter.open_issues ?? 0,
         by_severity: mapCheckupSeverityCounts(chapter.by_severity),
         by_type: mapCheckupTypeCounts(chapter.by_type),
+        summary: chapter.summary || null,
+        summary_stale: Boolean(chapter.summary_stale),
         top_issues: (chapter.top_issues ?? []).map(mapCheckupIssue),
       }),
     ),

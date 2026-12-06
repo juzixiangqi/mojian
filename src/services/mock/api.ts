@@ -7,6 +7,7 @@ import type {
   AnalyzeJob,
   Book,
   Chapter,
+  ChapterDigest,
   ChapterSnapshot,
   ChapterSummary,
   CheckupReport,
@@ -651,6 +652,10 @@ function buildCheckupReport(bookId: string): CheckupReport {
       open_issues: open.length,
       by_severity: bySeverity,
       by_type: byType,
+      summary: analyzedAt.has(chapter.id)
+        ? `${chapter.title}：本章围绕已有线索展开，共记录 ${open.length} 条待处理问题。`
+        : null,
+      summary_stale: false,
       // 章节级条目不带 chapter 信息
       top_issues: open.slice(0, 3).map((issue) => mockCheckupIssue(issue)),
     }
@@ -732,6 +737,30 @@ export const mockApi: MoJianApi = {
   async getChapter(chapterId: string) {
     await delay(120)
     return clone(requireChapter(chapterId))
+  },
+
+  async getChapterSummary(chapterId: string): Promise<ChapterDigest | null> {
+    await delay(120)
+    const chapter = requireChapter(chapterId)
+    const analyzed = analyzedAt.get(chapterId)
+    if (!analyzed) return null
+    const issues = (state.issues[chapterId] ?? []).filter((issue) => issue.status === 'open')
+    return {
+      chapter_id: chapter.id,
+      book_id: chapter.book_id,
+      summary: `${chapter.title}：本章围绕已有线索展开，共记录 ${issues.length} 条待处理问题。`,
+      key_events: issues
+        .slice(0, 3)
+        .map((issue) => issue.message || issue.excerpt)
+        .filter(Boolean),
+      characters: [],
+      open_threads: issues
+        .slice(3, 6)
+        .map((issue) => issue.message)
+        .filter(Boolean),
+      generated_at: analyzed,
+      stale: false,
+    }
   },
 
   async saveChapterContent(

@@ -48,6 +48,7 @@ export function LedgerTab({ bookId, chapterId, chapter }: PanelProps) {
 
   const snapshot = view?.snapshot ?? null
   const resources = view?.resources ?? []
+  const digest = view?.summary ?? null
   const issueTypes = snapshot
     ? Object.entries(snapshot.issues.by_type).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     : []
@@ -89,6 +90,74 @@ export function LedgerTab({ bookId, chapterId, chapter }: PanelProps) {
         {loading && !view ? <p className="px-1 py-6 text-[13px] text-muted">加载中…</p> : null}
 
         <section>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2">
+              <h3 className={SECTION_TITLE_CLASS}>本章摘要</h3>
+              {digest ? <span className={BADGE_CLASS}>分析生成</span> : null}
+            </div>
+            {digest ? <span className={SECTION_TITLE_CLASS}>{formatClock(digest.generated_at)}</span> : null}
+          </div>
+          <div className="mt-2">
+            {view?.summaryError ? (
+              <p className="px-1 text-[12px] leading-relaxed text-error">{view.summaryError}</p>
+            ) : !digest ? (
+              <p className="px-1 text-[13px] text-muted">本章还没有摘要，完成一次分析后会生成。</p>
+            ) : (
+              <div className="space-y-2 rounded-md border border-border bg-bg px-3 py-2">
+                {digest.stale ? (
+                  <p className="text-[12px] leading-relaxed text-warning">
+                    正文已变化，摘要可能已过期，重新分析后更新。
+                  </p>
+                ) : null}
+                {digest.summary ? (
+                  <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink">{digest.summary}</p>
+                ) : null}
+
+                {digest.key_events.length > 0 ? (
+                  <div>
+                    <p className={SECTION_TITLE_CLASS}>关键事件</p>
+                    <ul className="mt-1 space-y-0.5">
+                      {digest.key_events.map((event) => (
+                        <li key={event} className="text-[12px] leading-relaxed text-ink">
+                          · {event}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {digest.characters.length > 0 ? (
+                  <div>
+                    <p className={SECTION_TITLE_CLASS}>人物变化</p>
+                    <ul className="mt-1 space-y-0.5">
+                      {digest.characters.map((character) => (
+                        <li key={`${character.name}-${character.change}`} className="text-[12px] leading-relaxed">
+                          <span className="text-ink">{character.name}</span>
+                          <span className="text-muted">：{character.change}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {digest.open_threads.length > 0 ? (
+                  <div>
+                    <p className={SECTION_TITLE_CLASS}>未收线索</p>
+                    <ul className="mt-1 space-y-0.5">
+                      {digest.open_threads.map((thread) => (
+                        <li key={thread} className="text-[12px] leading-relaxed text-muted">
+                          · {thread}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="mt-5">
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-2">
               <h3 className={SECTION_TITLE_CLASS}>资源账本</h3>

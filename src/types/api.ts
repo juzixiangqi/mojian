@@ -31,6 +31,28 @@ export interface Chapter extends ChapterSummary {
   content: string
 }
 
+/** 章节摘要里的人物变化 */
+export interface ChapterDigestCharacter {
+  name: string
+  change: string
+}
+
+/**
+ * GET /chapters/{id}/summary 的章节摘要。
+ * 注意与列表项 ChapterSummary 区分：这里只有分析成功后才存在。
+ */
+export interface ChapterDigest {
+  chapter_id: string
+  book_id: string
+  summary: string
+  key_events: string[]
+  characters: ChapterDigestCharacter[]
+  open_threads: string[]
+  generated_at: string
+  /** 请求时实时判断：正文保存后为 true，重新分析才刷新 */
+  stale: boolean
+}
+
 export interface CreateChapterInput {
   title: string
   sort_order: number
@@ -458,6 +480,10 @@ export interface CheckupChapterReport {
   by_severity: Record<IssueSeverity, number>
   /** 稀疏对象：只包含出现过的类型 */
   by_type: Record<string, number>
+  /** 章节摘要正文；分析成功前为 null */
+  summary: string | null
+  /** 摘要生成后正文又改过 */
+  summary_stale: boolean
   /** 后端已按严重度 + 正文位置排好，前端不再排序 */
   top_issues: CheckupTopIssue[]
 }

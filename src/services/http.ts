@@ -10,6 +10,7 @@ import type {
   Book,
   CancelJobResult,
   Chapter,
+  ChapterDigest,
   ChapterSnapshot,
   ChapterSummary,
   CheckupReport,
@@ -46,6 +47,7 @@ import {
   mapBatchAnalyzeJob,
   mapBook,
   mapChapter,
+  mapChapterDigest,
   mapChapterSummary,
   mapCharacter,
   mapCharacterSummary,
@@ -67,6 +69,7 @@ import {
   type BackendBatchAnalyzeJob,
   type BackendBook,
   type BackendChapter,
+  type BackendChapterDigest,
   type BackendCharacter,
   type BackendCheckupReport,
   type BackendFact,
@@ -137,6 +140,13 @@ export const httpApi: MoJianApi = {
     mapChapterSummary(await post<BackendChapter>(`/books/${bookId}/chapters`, input)),
   getChapter: async (chapterId: string): Promise<Chapter> =>
     mapChapter(await request<BackendChapter>(`/chapters/${chapterId}`)),
+  getChapterSummary: async (chapterId: string): Promise<ChapterDigest | null> => {
+    const response = await fetch(`${base}/chapters/${chapterId}/summary`)
+    // 分析前没有摘要：404 不是错误，交给账本显示空状态
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error(await toErrorMessage(response))
+    return mapChapterDigest((await response.json()) as BackendChapterDigest)
+  },
   saveChapterContent: async (chapterId: string, content: string, baseUpdatedAt?: string | null) => {
     const body: { content: string; base_updated_at?: string } = { content }
     if (baseUpdatedAt) body.base_updated_at = baseUpdatedAt

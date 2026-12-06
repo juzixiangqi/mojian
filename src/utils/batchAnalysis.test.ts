@@ -46,10 +46,10 @@ describe('全书体检选择逻辑', () => {
     expect(isSelectable(chapter('1', true), false)).toBe(true)
   })
 
-  it('预估调用数按每章 2 次计算', () => {
+  it('预估调用数按每章 3 次计算（事实 + 校对 + 摘要）', () => {
     expect(estimateCalls(0)).toBe(0)
-    expect(estimateCalls(1)).toBe(2)
-    expect(estimateCalls(3)).toBe(6)
+    expect(estimateCalls(1)).toBe(3)
+    expect(estimateCalls(3)).toBe(9)
   })
 })
 

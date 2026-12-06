@@ -70,3 +70,10 @@ export function filterChapterTopIssues(
 export function hasActiveFilters(filters: CheckupFilters): boolean {
   return filters.severity !== 'all' || filters.type !== 'all' || filters.status !== 'all'
 }
+
+/** 报告里每章只展示摘要开头 100–120 字，超出截断加省略号 */
+export function truncateSummary(text: string, max = 110): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= max) return trimmed
+  return `${trimmed.slice(0, max)}…`
+}

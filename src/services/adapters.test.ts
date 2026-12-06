@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { BackendAnalysisCandidates, BackendBatchAnalyzeJob, BackendBook, BackendChapter, BackendCharacter, BackendCheckupReport, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
+import type { BackendAnalysisCandidates, BackendBatchAnalyzeJob, BackendBook, BackendChapter, BackendChapterDigest, BackendCharacter, BackendCheckupReport, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
 import {
   asId,
   mapAnalysisCandidates,
   mapBatchAnalyzeJob,
   mapBook,
+  mapChapterDigest,
   mapCheckupReport,
   mapChapter,
   mapCharacter,
@@ -272,6 +273,8 @@ describe('体检报告映射', () => {
           open_issues: 2,
           by_severity: { error: 1, warning: 1 },
           by_type: { fact_conflict: 1, logic: 1 },
+          summary: '第一章摘要',
+          summary_stale: true,
           top_issues: [
             { id: 9, type: 'fact_conflict', severity: 'error', message: '左肩/右肩', excerpt: '右肩', start_offset: 12, end_offset: 14, status: 'open' },
             { id: 8, type: 'logic', severity: 'warning', message: '', excerpt: '', start_offset: 0, end_offset: 0, status: 'open' },
@@ -303,9 +306,13 @@ describe('体检报告映射', () => {
     expect(mapped.chapters[0].chapter_id).toBe('4')
     expect(mapped.chapters[0].analysis_status).toBe('stale')
     expect(mapped.chapters[0].by_severity).toEqual({ high: 1, medium: 1, low: 0 })
+    expect(mapped.chapters[0].summary).toBe('第一章摘要')
+    expect(mapped.chapters[0].summary_stale).toBe(true)
     expect(mapped.chapters[0].top_issues.map((issue) => issue.id)).toEqual(['9', '8'])
     expect(mapped.chapters[0].top_issues[0].chapter_id).toBeUndefined()
     expect(mapped.chapters[1].analysis_status).toBe('analyzed')
+    expect(mapped.chapters[1].summary).toBeNull()
+    expect(mapped.chapters[1].summary_stale).toBe(false)
     expect(mapped.top_issues.map((issue) => issue.id)).toEqual(['9', '7'])
     expect(mapped.top_issues[1].chapter_id).toBe('5')
     expect(mapped.top_issues[0].severity).toBe('high')
@@ -330,6 +337,49 @@ describe('体检报告映射', () => {
     expect(mapped.summary.by_severity).toEqual({ high: 0, medium: 0, low: 0 })
     expect(mapped.chapters).toEqual([])
     expect(mapped.top_issues).toEqual([])
+  })
+})
+
+describe('章节摘要映射', () => {
+  it('id 转字符串并保留关键事件、人物变化、未收线索', () => {
+    const raw: BackendChapterDigest = {
+      chapter_id: 1,
+      book_id: 2,
+      summary: '本章摘要',
+      key_events: ['潮水早退', '陆知微到访'],
+      characters: [{ name: '沈砚', change: '被询问去向' }],
+      open_threads: ['停电原因'],
+      generated_at: '2026-12-06T16:52:22Z',
+      stale: true,
+    }
+
+    expect(mapChapterDigest(raw)).toEqual({
+      chapter_id: '1',
+      book_id: '2',
+      summary: '本章摘要',
+      key_events: ['潮水早退', '陆知微到访'],
+      characters: [{ name: '沈砚', change: '被询问去向' }],
+      open_threads: ['停电原因'],
+      generated_at: '2026-12-06T16:52:22Z',
+      stale: true,
+    })
+  })
+
+  it('缺失数组兜底为空，stale 缺省 false', () => {
+    const mapped = mapChapterDigest({
+      chapter_id: 1,
+      book_id: 2,
+      summary: '',
+      generated_at: '',
+      key_events: undefined,
+      characters: undefined,
+      open_threads: undefined,
+      stale: undefined,
+    } as unknown as BackendChapterDigest)
+    expect(mapped.key_events).toEqual([])
+    expect(mapped.characters).toEqual([])
+    expect(mapped.open_threads).toEqual([])
+    expect(mapped.stale).toBe(false)
   })
 })
 

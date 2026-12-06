@@ -9,6 +9,7 @@ import type {
   Book,
   CancelJobResult,
   Chapter,
+  ChapterDigest,
   ChapterSnapshot,
   ChapterSummary,
   CheckupReport,
@@ -115,6 +116,9 @@ export interface MoJianApi {
 
   // 体检报告
   getCheckupReport(bookId: string): Promise<CheckupReport>
+
+  /** 章节摘要；分析前没有摘要时后端 404，这里转成 null */
+  getChapterSummary(chapterId: string): Promise<ChapterDigest | null>
 }
 
 const apiBase = import.meta.env.VITE_API_BASE as string | undefined

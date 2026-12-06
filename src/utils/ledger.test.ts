@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ChapterSnapshot, ResourceBalance } from '../types/api'
+import type { ChapterDigest, ChapterSnapshot, ResourceBalance } from '../types/api'
 import { loadLedgerView, type LedgerClient } from './ledger'
 
 const liveResource: ResourceBalance = {
@@ -35,6 +35,7 @@ function client(overrides: Partial<LedgerClient> = {}): LedgerClient {
     getChapterSnapshot: vi.fn(async (): Promise<ChapterSnapshot | null> => snapshotWithEmptyResources),
     getBookState: vi.fn(async (): Promise<ChapterSnapshot> => ({ ...snapshotWithEmptyResources, source: 'computed' })),
     listBookResources: vi.fn(async () => [liveResource]),
+    getChapterSummary: vi.fn(async () => null),
     ...overrides,
   }
 }
@@ -108,5 +109,41 @@ describe('账本视图装配', () => {
     expect(view.snapshot).toBeNull()
     expect(view.snapshotError).toBe('该章节不存在')
     expect(view.resources).toHaveLength(1)
+  })
+
+  it('摘要单独请求，不混进快照数据', async () => {
+    const digest: ChapterDigest = {
+      chapter_id: 'ch-1',
+      book_id: '1',
+      summary: '本章摘要',
+      key_events: ['事件一'],
+      characters: [{ name: '沈砚', change: '被询问' }],
+      open_threads: ['线索一'],
+      generated_at: '2026-01-01T00:00:00Z',
+      stale: true,
+    }
+    const api = client({ getChapterSummary: vi.fn(async () => digest) })
+
+    const view = await loadLedgerView(api, '1', 'ch-1', 1)
+    expect(api.getChapterSummary).toHaveBeenCalledWith('ch-1')
+    expect(view.summary?.summary).toBe('本章摘要')
+    expect(view.summary?.stale).toBe(true)
+    expect(view.snapshot).not.toBeNull()
+  })
+
+  it('摘要请求失败只影响摘要区块', async () => {
+    const api = client({
+      getChapterSummary: vi.fn(async (): Promise<ChapterDigest | null> => {
+        throw new Error('摘要服务不可用')
+      }),
+    })
+
+    const view = await loadLedgerView(api, '1', 'ch-1', 1)
+    expect(view.summary).toBeNull()
+    expect(view.summaryError).toBe('摘要服务不可用')
+    expect(view.snapshot?.source).toBe('snapshot')
+    expect(view.resources).toEqual([liveResource])
+    expect(view.snapshotError).toBeNull()
+    expect(view.resourcesError).toBeNull()
   })
 })

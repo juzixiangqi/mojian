@@ -22,6 +22,7 @@ import {
   filterChapterTopIssues,
   filterTopIssues,
   hasActiveFilters,
+  truncateSummary,
   type CheckupFilters,
 } from '../../utils/checkupReport'
 
@@ -356,6 +357,22 @@ export function CheckupReportDialog({
                             </span>
                           ) : null}
                         </div>
+
+                        {/* 摘要只做展示，不当作正文引用，也不可点击定位 */}
+                        {chapter.summary ? (
+                          <div className="flex flex-wrap items-baseline gap-1.5 px-3 pb-2">
+                            <p className="text-[12px] leading-relaxed text-muted">
+                              {truncateSummary(chapter.summary)}
+                            </p>
+                            {chapter.summary_stale ? (
+                              <span className="rounded border border-warning/60 px-1.5 py-0.5 text-[11px] text-warning">
+                                摘要已过期
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <p className="px-3 pb-2 text-[12px] text-muted">尚无摘要</p>
+                        )}
 
                         {chapter.analysis_status !== 'analyzed' ? (
                           <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">

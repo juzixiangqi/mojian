@@ -6,6 +6,7 @@ import {
   filterChapterTopIssues,
   filterTopIssues,
   hasActiveFilters,
+  truncateSummary,
 } from './checkupReport'
 
 function issue(id: string, type: string, severity: CheckupTopIssue['severity'], chapterId?: string): CheckupTopIssue {
@@ -37,6 +38,8 @@ function chapter(
     open_issues: topIssues.length,
     by_severity: { high: 0, medium: 0, low: 0 },
     by_type: {},
+    summary: status === 'unanalyzed' ? null : '本章摘要',
+    summary_stale: false,
     top_issues: topIssues,
   }
 }
@@ -119,5 +122,13 @@ describe('体检报告筛选', () => {
   it('识别是否存在生效筛选', () => {
     expect(hasActiveFilters(DEFAULT_CHECKUP_FILTERS)).toBe(false)
     expect(hasActiveFilters({ ...DEFAULT_CHECKUP_FILTERS, type: 'logic' })).toBe(true)
+  })
+
+  it('章节摘要截断到 100–120 字，短文本原样保留', () => {
+    expect(truncateSummary('  短摘要  ')).toBe('短摘要')
+    const long = '字'.repeat(200)
+    const truncated = truncateSummary(long)
+    expect(truncated).toHaveLength(111)
+    expect(truncated.endsWith('…')).toBe(true)
   })
 })
