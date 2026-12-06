@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Any, Callable
 
 from .. import db, llm
@@ -12,13 +13,14 @@ from ..prompts import CHECK_SYSTEM, EXTRACT_SYSTEM
 from ..serializers import loads_list
 from ..text import chunk_ranges, detect_repetitions, find_quote
 from ..utils import now_iso
-from . import knowledge, names, vectors
+from . import knowledge, names, resources, snapshots, vectors
 from .indexer import reindex_chapter
 
-ISSUE_TYPES = {"fact_conflict", "logic", "timeline", "repetition", "pov", "foreshadow_suggestion"}
+ISSUE_TYPES = {"fact_conflict", "logic", "timeline", "repetition", "pov", "foreshadow_suggestion", "resource"}
 SEVERITIES = {"error", "warning", "info"}
 
 ProgressFn = Callable[[int, str], None]
+logger = logging.getLogger("mojian.analysis")
 
 
 async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
@@ -125,6 +127,16 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
         book_id, chapter_id, chapter_no, content, merged["relations"]
     )
 
+    progress(73, "写入资源账本")
+    resolved_resources, resource_warnings = resources.resolve_resources(
+        book_id,
+        content,
+        merged["resources"],
+        chapter_no=chapter_no,
+        chapter_id=chapter_id,
+    )
+    resources_written = resources.replace_chapter_resources(chapter_id, resolved_resources)
+
     progress(74, "写入时间线")
     with db.transaction() as conn:
         conn.execute("DELETE FROM timeline_events WHERE chapter_id = ?", (chapter_id,))
@@ -173,6 +185,18 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
     progress(94, "写入检查结果")
     issues_created = _save_issues(chapter_id, issue_items)
 
+    progress(97, "生成章节快照")
+    snapshot_status = "ok"
+    snapshot_warning = None
+    try:
+        snapshots.generate_and_save(book_id, chapter_id, chapter_no)
+    except Exception as exc:  # 快照失败不影响分析结果
+        snapshot_status = "failed"
+        snapshot_warning = f"章节快照生成失败：{type(exc).__name__}: {exc}"
+        logger.warning(
+            "章节快照生成失败 chapter_id=%s: %s", chapter_id, exc
+        )
+
     progress(100, "分析完成")
     return {
         "chapter_id": chapter_id,
@@ -185,6 +209,10 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
         "issues_created": issues_created,
         "timeline_events": len(merged["timeline"]),
         "relations_written": relations_written,
+        "resources_written": resources_written,
+        "resource_warnings": resource_warnings,
+        "snapshot_status": snapshot_status,
+        "snapshot_warning": snapshot_warning,
         "plugin_failures": plugin_failures,
     }
 
@@ -247,6 +275,7 @@ def _normalize_extraction(data: dict[str, Any]) -> dict[str, list[dict[str, Any]
         "timeline": [],
         "relations": [],
         "foreshadow_candidates": [],
+        "resources": [],
     }
     characters = data.get("characters")
     if isinstance(characters, list):
@@ -332,6 +361,32 @@ def _normalize_extraction(data: dict[str, Any]) -> dict[str, list[dict[str, Any]
                     "evidence_quote": evidence_quote,
                 }
             )
+
+    resources = data.get("resources")
+    if isinstance(resources, list):
+        for raw in resources:
+            if not isinstance(raw, dict):
+                continue
+            holder = _text(raw.get("holder"), 50)
+            item = _text(raw.get("item"), 100)
+            if not holder or not item:
+                continue
+            try:
+                delta = float(raw.get("delta"))
+            except (TypeError, ValueError):
+                continue
+            if delta != delta or delta in (float("inf"), float("-inf")) or delta == 0:
+                continue
+            result["resources"].append(
+                {
+                    "holder": holder,
+                    "item": item,
+                    "delta": delta,
+                    "unit": _text(raw.get("unit"), 20),
+                    "reason": _text(raw.get("reason"), 200),
+                    "evidence_quote": _text(raw.get("evidence_quote"), 500),
+                }
+            )
     return result
 
 
@@ -344,6 +399,7 @@ def _merge_extractions(
         "timeline": [],
         "relations": [],
         "foreshadow_candidates": [],
+        "resources": [],
     }
     seen: dict[str, set] = {
         "characters": set(),
@@ -351,6 +407,7 @@ def _merge_extractions(
         "timeline": set(),
         "relations": set(),
         "foreshadow_candidates": set(),
+        "resources": set(),
     }
     for result in results:
         for item in result["characters"]:
@@ -381,6 +438,19 @@ def _merge_extractions(
                 continue
             seen["foreshadow_candidates"].add(item["quote"])
             merged["foreshadow_candidates"].append(item)
+        for item in result["resources"]:
+            key = (
+                item["holder"],
+                item["item"],
+                item["delta"],
+                item["unit"],
+                item["reason"],
+                item["evidence_quote"],
+            )
+            if key in seen["resources"]:
+                continue
+            seen["resources"].add(key)
+            merged["resources"].append(item)
     return merged
 
 
@@ -511,6 +581,10 @@ async def _check_consistency(
             )
     else:
         lines.append("- （无）")
+
+    lines.append("【资源账本（本章分析后余额）】")
+    ledger = resources.ledger_lines(book_id, chapter_no)
+    lines.extend(ledger or ["- （无）"])
 
     lines.append("【章节列表（evidence.chapter_id 只能引用以下值）】")
     for row in chapters:
@@ -689,6 +763,32 @@ def _repetition_hook(context: AnalysisContext) -> list[dict[str, Any]]:
     return _repetition_issues(context.content)
 
 
+def _resource_hook(context: AnalysisContext) -> list[dict[str, Any]]:
+    drafts: list[dict[str, Any]] = []
+    for item in resources.chapter_resource_issues(
+        context.book_id,
+        int(context.chapter["id"]),
+        context.chapter_no,
+        context.content,
+    ):
+        located = find_quote(context.content, item["quote"])
+        if not located:
+            continue
+        start, end = located
+        drafts.append(
+            {
+                "type": "resource",
+                "severity": item["severity"],
+                "start_offset": start,
+                "end_offset": end,
+                "excerpt": context.content[start:end][:300],
+                "message": item["message"],
+                "evidence": [],
+            }
+        )
+    return drafts
+
+
 for _issue_type in sorted(ISSUE_TYPES):
     plugin_registry.add_issue_type(IssueTypeSpec(id=_issue_type), plugin_id="core")
 
@@ -698,6 +798,13 @@ plugin_registry.add_hook(
     plugin_id="core",
     hook_id="consistency",
     priority=10,
+)
+plugin_registry.add_hook(
+    ANALYSIS_CHECK,
+    _resource_hook,
+    plugin_id="core",
+    hook_id="resources",
+    priority=15,
 )
 plugin_registry.add_hook(
     ANALYSIS_CHECK,

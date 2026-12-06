@@ -28,7 +28,7 @@ def _table_names(conn: sqlite3.Connection) -> set[str]:
 def test_fresh_database_applies_all_migrations(tmp_path: Path):
     conn = _connect(tmp_path / "fresh.db")
     try:
-        assert db.apply_migrations(conn) == ["001", "002"]
+        assert db.apply_migrations(conn) == ["001", "002", "003"]
         tables = _table_names(conn)
         assert {
             "books",
@@ -44,6 +44,8 @@ def test_fresh_database_applies_all_migrations(tmp_path: Path):
             "chunks_fts",
             "relations",
             "vector_meta",
+            "resource_entries",
+            "chapter_snapshots",
             "schema_migrations",
             "plugin_migrations",
         } <= tables
@@ -58,7 +60,7 @@ def test_fresh_database_applies_all_migrations(tmp_path: Path):
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert versions == ["001", "002"]
+        assert versions == ["001", "002", "003"]
         # 重复启动不再执行
         assert db.apply_migrations(conn) == []
     finally:
@@ -82,7 +84,7 @@ def test_existing_database_is_taken_over_without_data_loss(tmp_path: Path):
         )
         assert "schema_migrations" not in _table_names(conn)
 
-        assert db.apply_migrations(conn) == ["001", "002"]
+        assert db.apply_migrations(conn) == ["001", "002", "003"]
         assert conn.execute("SELECT title FROM books WHERE id = 1").fetchone()["title"] == "旧书"
         event = conn.execute(
             "SELECT description, evidence_quote FROM timeline_events WHERE id = 1"

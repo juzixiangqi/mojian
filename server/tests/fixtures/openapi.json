@@ -940,6 +940,70 @@
         ]
       }
     },
+    "/api/books/{book_id}/resources": {
+      "get": {
+        "operationId": "book_resources_api_books__book_id__resources_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "book_id",
+            "required": true,
+            "schema": {
+              "title": "Book Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "as_of_chapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Chapter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Book Resources Api Books  Book Id  Resources Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Book Resources",
+        "tags": [
+          "resources"
+        ]
+      }
+    },
     "/api/books/{book_id}/settings": {
       "get": {
         "operationId": "list_settings_api_books__book_id__settings_get",
@@ -1036,6 +1100,60 @@
         "summary": "Create Setting",
         "tags": [
           "knowledge"
+        ]
+      }
+    },
+    "/api/books/{book_id}/state": {
+      "get": {
+        "operationId": "book_state_api_books__book_id__state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "book_id",
+            "required": true,
+            "schema": {
+              "title": "Book Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "at_chapter",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "At Chapter",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Book State Api Books  Book Id  State Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Book State",
+        "tags": [
+          "snapshots"
         ]
       }
     },
@@ -1271,6 +1389,50 @@
         ]
       }
     },
+    "/api/chapters/{chapter_id}/snapshot": {
+      "get": {
+        "operationId": "chapter_snapshot_api_chapters__chapter_id__snapshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chapter_id",
+            "required": true,
+            "schema": {
+              "title": "Chapter Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Chapter Snapshot Api Chapters  Chapter Id  Snapshot Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chapter Snapshot",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
     "/api/characters/{character_id}": {
       "get": {
         "operationId": "get_character_api_characters__character_id__get",
@@ -1480,6 +1642,70 @@
         "summary": "Create Character Fact",
         "tags": [
           "knowledge"
+        ]
+      }
+    },
+    "/api/characters/{character_id}/resources": {
+      "get": {
+        "operationId": "character_resources_api_characters__character_id__resources_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "character_id",
+            "required": true,
+            "schema": {
+              "title": "Character Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "as_of_chapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Chapter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Character Resources Api Characters  Character Id  Resources Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Character Resources",
+        "tags": [
+          "resources"
         ]
       }
     },

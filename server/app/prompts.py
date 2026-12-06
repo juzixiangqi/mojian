@@ -16,13 +16,15 @@ EXTRACT_SYSTEM = (
  "facts":[{"subject":"","attribute":"","value":"","evidence_quote":""}],
  "timeline":[{"story_time_label":"","description":"","evidence_quote":""}],
  "relations":[{"from":"","to":"","label":"","evidence_quote":""}],
- "foreshadow_candidates":[{"quote":"","reason":""}]}
+ "foreshadow_candidates":[{"quote":"","reason":""}],
+ "resources":[{"holder":"","item":"","delta":0,"unit":"","reason":"","evidence_quote":""}]}
 - characters：仅限本片段中出现的具名人物；aliases 可为空数组。
 - 若片段中的人物是【本书已有人物】中的某人（错字、同音、笔误、简称、别名），必须输出其规范名，不要另起新名。
 - facts：关于人物或设定的稳定事实（身份、关系、生死、伤势、外貌、持有物、状态、地点等），attribute 用简短中文名词，value 简洁；evidence_quote 必须是原文逐字片段。
 - timeline：有明确故事时间线索的事件，story_time_label 如“三日后”“当夜”；description 为简述，evidence_quote 必须是本章原文中的一句话（逐字，不得改写），无法逐字摘录时置空字符串，事件仍需保留。凡出现具体日期/时辰、时间跳跃，或日期时间前后矛盾的句子，必须单独列为 timeline 事件，evidence_quote 使用该句原文。
 - relations：人物之间的关系，from/to 必须使用人物名（可来自已知人物列表），label 用简短关系类型（如师徒、父子、母女、敌对、盟友、主仆、恋人）；evidence_quote 必须是原文逐字片段。
 - foreshadow_candidates：疑似伏笔的原文语句与理由。
+- resources：明确的资源/物品增减流水。holder 必须是【本书已有人物】（名或别名）或【已知设定】的名称，不要用代词；item 为物品/资源名；delta 为正负数值（获得为正、消耗为负，不能为 0）；unit 可空；evidence_quote 必须是原文逐字片段；reason 简述原因。只记录正文明确发生的变化，不要推测。
 - 没有对应内容时返回空数组。"""
 )
 
@@ -30,13 +32,14 @@ CHECK_SYSTEM = (
     ANALYST_SYSTEM
     + """
 本次任务：对当前章节做一致性校对，输出 JSON：
-{"issues":[{"type":"fact_conflict|logic|timeline|repetition|pov|foreshadow_suggestion",
+{"issues":[{"type":"fact_conflict|logic|timeline|repetition|pov|foreshadow_suggestion|resource",
  "severity":"error|warning|info","quote":"","start_offset":0,"end_offset":0,
  "message":"","evidence":[{"chapter_id":0,"quote":"","note":""}]}]}
 - quote 必须逐字来自当前章节原文；start_offset/end_offset 为该 quote 在章节全文中的字符下标（从 0 开始，半开区间）。
 - evidence 用于引用知识库中已有事实的出处：chapter_id 必须来自给定章节列表，quote 必须是该章节原文，note 说明依据。
 - 事实可能在本章发生变化（如伤愈、身份揭晓）：只有在本章叙述与既有事实直接冲突、且没有合理解释时才报告。
 - 重点检查：生死/伤势/外貌/持有物矛盾、瞬移、时间线冲突、行为违背性格、POV 混乱。
+- 资源账本：结合【资源账本】检查物品数量与本章正文是否矛盾（如正文给出数量、账本余额不一致，或消耗超过持有量），type 用 resource；没有问题不要报告。
 - 只报告有明确原文依据的问题，不要臆测；没有问题时输出 {"issues": []}。"""
 )
 

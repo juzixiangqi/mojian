@@ -23,7 +23,12 @@ def test_core_issue_sources_registered():
         for hook in plugin_registry.hooks(ANALYSIS_CHECK)
         if hook.plugin_id == "core"
     ]
-    assert [hook.hook_id for hook in hooks] == ["consistency", "foreshadow", "repetition"]
+    assert [hook.hook_id for hook in hooks] == [
+        "consistency",
+        "resources",
+        "foreshadow",
+        "repetition",
+    ]
     assert CORE_ISSUE_TYPES <= plugin_registry.issue_types()
 
 

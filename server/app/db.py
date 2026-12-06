@@ -195,9 +195,46 @@ def _migration_002(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE timeline_events ADD COLUMN evidence_quote TEXT DEFAULT ''")
 
 
+MIGRATION_003_SQL = """
+CREATE TABLE IF NOT EXISTS resource_entries(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    holder_type TEXT NOT NULL CHECK(holder_type IN ('character', 'setting')),
+    holder_id INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    delta REAL NOT NULL,
+    unit TEXT DEFAULT '',
+    reason TEXT DEFAULT '',
+    evidence_quote TEXT DEFAULT '',
+    created_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_resources_book_holder
+    ON resource_entries(book_id, holder_type, holder_id);
+CREATE INDEX IF NOT EXISTS idx_resources_chapter ON resource_entries(chapter_id);
+CREATE INDEX IF NOT EXISTS idx_resources_item ON resource_entries(book_id, item);
+
+CREATE TABLE IF NOT EXISTS chapter_snapshots(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT,
+    UNIQUE(book_id, chapter_id)
+);
+"""
+
+
+def _migration_003(conn: sqlite3.Connection) -> None:
+    for statement in _split_statements(MIGRATION_003_SQL):
+        conn.execute(statement)
+
+
 MIGRATIONS: tuple[tuple[str, Callable[[sqlite3.Connection], None]], ...] = (
     ("001", _migration_001),
     ("002", _migration_002),
+    ("003", _migration_003),
 )
 
 
