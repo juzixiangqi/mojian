@@ -34,6 +34,13 @@ class RetrievalSettings:
 
 
 @dataclass
+class PluginsSettings:
+    hook_timeouts: dict[str, float] = field(default_factory=dict)
+    breaker_threshold: int = 3
+    breaker_cooldown_seconds: float = 60.0
+
+
+@dataclass
 class AppSettings:
     db_path: str = "data/moJian.db"
     host: str = "127.0.0.1"
@@ -43,6 +50,7 @@ class AppSettings:
     query_top_k: int = 8
     llm: LLMSettings = field(default_factory=LLMSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
+    plugins: PluginsSettings = field(default_factory=PluginsSettings)
 
 
 def _resolve_path(value: str) -> str:
@@ -64,6 +72,7 @@ def get_settings() -> AppSettings:
     app_raw = raw.get("app") or {}
     llm_raw = raw.get("llm") or {}
     retrieval_raw = raw.get("retrieval") or {}
+    plugins_raw = raw.get("plugins") or {}
 
     llm = LLMSettings(
         provider=str(llm_raw.get("provider") or "openai-compatible"),
@@ -88,6 +97,17 @@ def get_settings() -> AppSettings:
         vector_max_distance=None if max_distance_raw is None else float(max_distance_raw),
     )
 
+    plugins = PluginsSettings(
+        hook_timeouts={
+            str(name): min(20.0, max(3.0, float(seconds)))
+            for name, seconds in (plugins_raw.get("hook_timeouts") or {}).items()
+        },
+        breaker_threshold=max(1, int(plugins_raw.get("breaker_threshold", 3))),
+        breaker_cooldown_seconds=max(
+            1.0, float(plugins_raw.get("breaker_cooldown_seconds", 60))
+        ),
+    )
+
     return AppSettings(
         db_path=_resolve_path(db_path),
         host=str(app_raw.get("host") or "127.0.0.1"),
@@ -97,4 +117,5 @@ def get_settings() -> AppSettings:
         query_top_k=max(1, int(app_raw.get("query_top_k", 8))),
         llm=llm,
         retrieval=retrieval,
+        plugins=plugins,
     )

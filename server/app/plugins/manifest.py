@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from .constants import ALLOWED_HOOKS
+
 PLUGIN_API_VERSION = 1
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -29,6 +31,7 @@ class PluginManifest:
     frontend_entry: str | None
     hooks: tuple[str, ...]
     config_defaults: Mapping[str, Any]
+    migrations_dir: Path | None = None
 
 
 def load_manifest(plugin_dir: Path) -> PluginManifest:
@@ -91,6 +94,24 @@ def load_manifest(plugin_dir: Path) -> PluginManifest:
     if not isinstance(defaults, dict):
         raise ManifestError("config.defaults 必须是对象")
 
+    hooks = tuple(
+        str(item).strip() for item in (backend.get("hooks") or ()) if str(item).strip()
+    )
+    unknown_hooks = sorted({hook for hook in hooks if hook not in ALLOWED_HOOKS})
+    if unknown_hooks:
+        raise ManifestError(
+            "未知 hook：" + "、".join(unknown_hooks) + "（不在设计文档允许列表内）"
+        )
+
+    migrations_raw = str(backend.get("migrations") or "").strip()
+    if migrations_raw:
+        migrations_dir = _resolve_path(plugin_dir, migrations_raw)
+        if not migrations_dir.is_dir():
+            raise ManifestError(f"backend.migrations 不是目录：{migrations_raw}")
+    else:
+        default_dir = plugin_dir / "migrations"
+        migrations_dir = default_dir if default_dir.is_dir() else None
+
     return PluginManifest(
         id=plugin_id,
         name=name,
@@ -102,8 +123,9 @@ def load_manifest(plugin_dir: Path) -> PluginManifest:
         plugin_dir=plugin_dir,
         backend_entry=backend_entry,
         frontend_entry=frontend_entry_raw or None,
-        hooks=tuple(str(item) for item in (backend.get("hooks") or ())),
+        hooks=hooks,
         config_defaults=dict(defaults),
+        migrations_dir=migrations_dir,
     )
 
 
