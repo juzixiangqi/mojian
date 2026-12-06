@@ -9,6 +9,8 @@ import type {
   Chapter,
   ChapterSnapshot,
   ChapterSummary,
+  CheckupReport,
+  CheckupTopIssue,
   Character,
   CharacterFact,
   CharacterFactInput,
@@ -601,6 +603,96 @@ function batchJobView(job: MockJob): Job {
   return { status: pending ? 'pending' : 'running', progress, message: '正在逐章分析' }
 }
 
+/** 与后端一致的排序：严重度 error>warning>info，再按正文位置 */
+const CHECKUP_SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 }
+
+function mockCheckupIssue(issue: Issue, chapter?: Chapter): CheckupTopIssue {
+  return {
+    id: issue.id,
+    type: issue.type,
+    severity: issue.severity,
+    message: issue.message ?? '',
+    excerpt: issue.excerpt ?? '',
+    start_offset: issue.start_offset,
+    end_offset: issue.end_offset,
+    status: issue.status,
+    chapter_id: chapter?.id,
+    chapter_title: chapter?.title,
+  }
+}
+
+function buildCheckupReport(bookId: string): CheckupReport {
+  const chapters = sortedChapters(bookId)
+
+  const sortedOpenIssues = (chapter: Chapter): Issue[] =>
+    (state.issues[chapter.id] ?? [])
+      .filter((issue) => issue.status === 'open')
+      .sort(
+        (a, b) =>
+          (CHECKUP_SEVERITY_ORDER[a.severity] ?? 9) - (CHECKUP_SEVERITY_ORDER[b.severity] ?? 9) ||
+          a.start_offset - b.start_offset,
+      )
+
+  const chapterReports = chapters.map((chapter) => {
+    const open = sortedOpenIssues(chapter)
+    const bySeverity: Record<'high' | 'medium' | 'low', number> = { high: 0, medium: 0, low: 0 }
+    const byType: Record<string, number> = {}
+    for (const issue of open) {
+      bySeverity[issue.severity] += 1
+      byType[issue.type] = (byType[issue.type] ?? 0) + 1
+    }
+    return {
+      chapter_id: chapter.id,
+      title: chapter.title,
+      sort_order: chapter.sort_order,
+      word_count: chapter.word_count,
+      analysis_status: (analyzedAt.has(chapter.id) ? 'analyzed' : 'unanalyzed') as 'analyzed' | 'unanalyzed',
+      analyzed_at: analyzedAt.get(chapter.id) ?? null,
+      open_issues: open.length,
+      by_severity: bySeverity,
+      by_type: byType,
+      // 章节级条目不带 chapter 信息
+      top_issues: open.slice(0, 3).map((issue) => mockCheckupIssue(issue)),
+    }
+  })
+
+  const bookTopIssues = chapters
+    .flatMap((chapter) => sortedOpenIssues(chapter).map((issue) => mockCheckupIssue(issue, chapter)))
+    .sort(
+      (a, b) =>
+        (CHECKUP_SEVERITY_ORDER[a.severity] ?? 9) - (CHECKUP_SEVERITY_ORDER[b.severity] ?? 9) ||
+        a.start_offset - b.start_offset,
+    )
+    .slice(0, 10)
+
+  const bySeverity: Record<'high' | 'medium' | 'low', number> = { high: 0, medium: 0, low: 0 }
+  const byType: Record<string, number> = {}
+  for (const chapter of chapterReports) {
+    bySeverity.high += chapter.by_severity.high
+    bySeverity.medium += chapter.by_severity.medium
+    bySeverity.low += chapter.by_severity.low
+    for (const [type, count] of Object.entries(chapter.by_type)) {
+      byType[type] = (byType[type] ?? 0) + count
+    }
+  }
+
+  return {
+    book_id: bookId,
+    generated_at: new Date().toISOString(),
+    summary: {
+      total_chapters: chapters.length,
+      analyzed: chapterReports.filter((chapter) => chapter.analysis_status === 'analyzed').length,
+      stale: 0,
+      unanalyzed: chapterReports.filter((chapter) => chapter.analysis_status === 'unanalyzed').length,
+      open_issues: chapterReports.reduce((sum, chapter) => sum + chapter.open_issues, 0),
+      by_severity: bySeverity,
+      by_type: byType,
+    },
+    chapters: chapterReports,
+    top_issues: bookTopIssues,
+  }
+}
+
 export const mockApi: MoJianApi = {
   async listBooks() {
     await delay(120)
@@ -747,6 +839,12 @@ export const mockApi: MoJianApi = {
     }
     job.cancelRequested = true
     return { status: 'canceling' }
+  },
+
+  async getCheckupReport(bookId: string) {
+    await delay(160)
+    if (!state.books.some((book) => book.id === bookId)) throw new Error('书籍不存在')
+    return buildCheckupReport(bookId)
   },
 
   async listIssues(chapterId: string) {

@@ -11,7 +11,11 @@ import type {
   BatchJobResult,
   Book,
   Chapter,
+  ChapterAnalysisStatus,
   ChapterSnapshot,
+  CheckupChapterReport,
+  CheckupReport,
+  CheckupTopIssue,
   ChapterSummary,
   Character,
   CharacterFact,
@@ -116,6 +120,48 @@ export interface BackendBatchAnalyzeJob {
   job_id: number
   total: number
   skipped: number
+}
+
+export interface BackendCheckupTopIssue {
+  id: number
+  type: string
+  severity: string
+  message: string
+  excerpt: string
+  start_offset: number
+  end_offset: number
+  status: string
+  chapter_id?: number
+  chapter_title?: string
+}
+
+export interface BackendCheckupChapter {
+  chapter_id: number
+  title: string
+  sort_order: number
+  word_count: number
+  analysis_status: string
+  analyzed_at: string | null
+  open_issues: number
+  by_severity: Record<string, number>
+  by_type: Record<string, number>
+  top_issues: BackendCheckupTopIssue[]
+}
+
+export interface BackendCheckupReport {
+  book_id: number
+  generated_at: string
+  summary: {
+    total_chapters: number
+    analyzed: number
+    stale: number
+    unanalyzed: number
+    open_issues: number
+    by_severity: Record<string, number>
+    by_type: Record<string, number>
+  }
+  chapters: BackendCheckupChapter[]
+  top_issues: BackendCheckupTopIssue[]
 }
 
 export interface BackendFact {
@@ -424,6 +470,76 @@ export function mapAnalysisCandidates(raw: BackendAnalysisCandidates): AnalysisC
     total: raw.total ?? chapters.length,
     candidates: raw.candidates ?? chapters.filter((chapter) => chapter.content_changed).length,
     chapters,
+  }
+}
+
+/** 体检报告的严重度计数：后端 error/warning/info → 高/中/低，三键齐全 */
+function mapCheckupSeverityCounts(raw: Record<string, number> | undefined): Record<IssueSeverity, number> {
+  return {
+    high: raw?.error ?? 0,
+    medium: raw?.warning ?? 0,
+    low: raw?.info ?? 0,
+  }
+}
+
+/** 类型计数保持稀疏，丢掉 0 值以贴近后端语义 */
+function mapCheckupTypeCounts(raw: Record<string, number> | undefined): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const [type, count] of Object.entries(raw ?? {})) {
+    if (count > 0) counts[type] = count
+  }
+  return counts
+}
+
+function mapCheckupStatus(raw: string): ChapterAnalysisStatus {
+  if (raw === 'stale' || raw === 'unanalyzed') return raw
+  return 'analyzed'
+}
+
+function mapCheckupIssue(raw: BackendCheckupTopIssue): CheckupTopIssue {
+  return {
+    id: asId(raw.id),
+    type: raw.type,
+    severity: mapSeverity(raw.severity),
+    message: raw.message ?? '',
+    excerpt: raw.excerpt ?? '',
+    start_offset: raw.start_offset ?? 0,
+    end_offset: raw.end_offset ?? 0,
+    status: (raw.status as IssueStatus) || 'open',
+    chapter_id: raw.chapter_id == null ? undefined : asId(raw.chapter_id),
+    chapter_title: raw.chapter_title || undefined,
+  }
+}
+
+/** 体检报告：保持后端 top_issues 顺序，不做二次排序 */
+export function mapCheckupReport(raw: BackendCheckupReport): CheckupReport {
+  return {
+    book_id: asId(raw.book_id),
+    generated_at: raw.generated_at ?? '',
+    summary: {
+      total_chapters: raw.summary?.total_chapters ?? 0,
+      analyzed: raw.summary?.analyzed ?? 0,
+      stale: raw.summary?.stale ?? 0,
+      unanalyzed: raw.summary?.unanalyzed ?? 0,
+      open_issues: raw.summary?.open_issues ?? 0,
+      by_severity: mapCheckupSeverityCounts(raw.summary?.by_severity),
+      by_type: mapCheckupTypeCounts(raw.summary?.by_type),
+    },
+    chapters: (raw.chapters ?? []).map(
+      (chapter): CheckupChapterReport => ({
+        chapter_id: asId(chapter.chapter_id),
+        title: chapter.title ?? '',
+        sort_order: chapter.sort_order ?? 0,
+        word_count: chapter.word_count ?? 0,
+        analysis_status: mapCheckupStatus(chapter.analysis_status),
+        analyzed_at: chapter.analyzed_at || null,
+        open_issues: chapter.open_issues ?? 0,
+        by_severity: mapCheckupSeverityCounts(chapter.by_severity),
+        by_type: mapCheckupTypeCounts(chapter.by_type),
+        top_issues: (chapter.top_issues ?? []).map(mapCheckupIssue),
+      }),
+    ),
+    top_issues: (raw.top_issues ?? []).map(mapCheckupIssue),
   }
 }
 

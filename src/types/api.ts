@@ -428,3 +428,55 @@ export interface BatchAnalyzeJob {
 export interface CancelJobResult {
   status: string
 }
+
+/** 章节体检状态：已分析 / 正文变了 / 还没分析 */
+export type ChapterAnalysisStatus = 'analyzed' | 'stale' | 'unanalyzed'
+
+/** 体检报告里的问题条目；章节级不带 chapter 信息，全书级带 */
+export interface CheckupTopIssue {
+  id: string
+  type: string
+  severity: IssueSeverity
+  message: string
+  excerpt: string
+  start_offset: number
+  end_offset: number
+  status: IssueStatus
+  chapter_id?: string
+  chapter_title?: string
+}
+
+export interface CheckupChapterReport {
+  chapter_id: string
+  title: string
+  sort_order: number
+  word_count: number
+  analysis_status: ChapterAnalysisStatus
+  analyzed_at: string | null
+  open_issues: number
+  /** 固定包含高/中/低三个键，缺省为 0 */
+  by_severity: Record<IssueSeverity, number>
+  /** 稀疏对象：只包含出现过的类型 */
+  by_type: Record<string, number>
+  /** 后端已按严重度 + 正文位置排好，前端不再排序 */
+  top_issues: CheckupTopIssue[]
+}
+
+export interface CheckupSummary {
+  total_chapters: number
+  analyzed: number
+  stale: number
+  unanalyzed: number
+  open_issues: number
+  by_severity: Record<IssueSeverity, number>
+  by_type: Record<string, number>
+}
+
+/** GET /books/{id}/checkup-report */
+export interface CheckupReport {
+  book_id: string
+  generated_at: string
+  summary: CheckupSummary
+  chapters: CheckupChapterReport[]
+  top_issues: CheckupTopIssue[]
+}

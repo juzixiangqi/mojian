@@ -1,8 +1,9 @@
 /** 左栏：书名、章节树、底部「新建章节」 */
 import { useEffect, useRef, useState } from 'react'
-import { Plus, Stethoscope, Upload } from 'lucide-react'
+import { ClipboardList, Plus, Stethoscope, Upload } from 'lucide-react'
 import { useBookStore } from '../../store/useBookStore'
 import { BookCheckupDialog } from './BookCheckupDialog'
+import { CheckupReportDialog } from './CheckupReportDialog'
 import { ImportTxtDialog } from './ImportTxtDialog'
 
 export function LeftSidebar() {
@@ -16,6 +17,7 @@ export function LeftSidebar() {
   const [title, setTitle] = useState('')
   const [importOpen, setImportOpen] = useState(false)
   const [checkupOpen, setCheckupOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -38,7 +40,7 @@ export function LeftSidebar() {
           <h1 className="mt-1 truncate font-serif text-[18px] text-ink" title={book?.title}>
             {book?.title}
           </h1>
-          <div className="mt-3 flex items-center gap-1.5">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setImportOpen(true)}
@@ -55,6 +57,15 @@ export function LeftSidebar() {
             >
               <Stethoscope className="h-3.5 w-3.5" />
               全书体检
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportOpen(true)}
+              disabled={!book}
+              className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              体检报告
             </button>
           </div>
         </div>
@@ -115,6 +126,16 @@ export function LeftSidebar() {
     </aside>
     <ImportTxtDialog open={importOpen} onClose={() => setImportOpen(false)} />
     <BookCheckupDialog open={checkupOpen} bookId={book?.id ?? null} onClose={() => setCheckupOpen(false)} />
+    <CheckupReportDialog
+      open={reportOpen}
+      bookId={book?.id ?? null}
+      bookTitle={book?.title ?? ''}
+      onClose={() => setReportOpen(false)}
+      onStartCheckup={() => {
+        setReportOpen(false)
+        setCheckupOpen(true)
+      }}
+    />
     </>
   )
 }

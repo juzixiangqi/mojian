@@ -11,6 +11,7 @@ import type {
   Chapter,
   ChapterSnapshot,
   ChapterSummary,
+  CheckupReport,
   Character,
   CharacterFact,
   CharacterFactInput,
@@ -111,6 +112,9 @@ export interface MoJianApi {
     input: { chapter_ids?: string[]; include_analyzed?: boolean },
   ): Promise<BatchAnalyzeJob>
   cancelJob(jobId: string): Promise<CancelJobResult>
+
+  // 体检报告
+  getCheckupReport(bookId: string): Promise<CheckupReport>
 }
 
 const apiBase = import.meta.env.VITE_API_BASE as string | undefined

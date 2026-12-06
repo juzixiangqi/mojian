@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { BackendAnalysisCandidates, BackendBatchAnalyzeJob, BackendBook, BackendChapter, BackendCharacter, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
+import type { BackendAnalysisCandidates, BackendBatchAnalyzeJob, BackendBook, BackendChapter, BackendCharacter, BackendCheckupReport, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
 import {
   asId,
   mapAnalysisCandidates,
   mapBatchAnalyzeJob,
   mapBook,
+  mapCheckupReport,
   mapChapter,
   mapCharacter,
   mapFact,
@@ -243,6 +244,92 @@ describe('全书体检映射', () => {
   it('批量任务的 job_id 转字符串', () => {
     const raw: BackendBatchAnalyzeJob = { job_id: 17, total: 3, skipped: 1 }
     expect(mapBatchAnalyzeJob(raw)).toEqual({ job_id: '17', total: 3, skipped: 1 })
+  })
+})
+
+describe('体检报告映射', () => {
+  it('id 转字符串、严重度归一、稀疏类型丢 0 值、top_issues 保持后端顺序', () => {
+    const raw: BackendCheckupReport = {
+      book_id: 1,
+      generated_at: '2026-12-07T10:00:00Z',
+      summary: {
+        total_chapters: 2,
+        analyzed: 1,
+        stale: 1,
+        unanalyzed: 0,
+        open_issues: 3,
+        by_severity: { error: 1, warning: 1, info: 1 },
+        by_type: { fact_conflict: 2, logic: 1, empty_type: 0 },
+      },
+      chapters: [
+        {
+          chapter_id: 4,
+          title: '第一章',
+          sort_order: 1,
+          word_count: 300,
+          analysis_status: 'stale',
+          analyzed_at: '2026-12-01T00:00:00Z',
+          open_issues: 2,
+          by_severity: { error: 1, warning: 1 },
+          by_type: { fact_conflict: 1, logic: 1 },
+          top_issues: [
+            { id: 9, type: 'fact_conflict', severity: 'error', message: '左肩/右肩', excerpt: '右肩', start_offset: 12, end_offset: 14, status: 'open' },
+            { id: 8, type: 'logic', severity: 'warning', message: '', excerpt: '', start_offset: 0, end_offset: 0, status: 'open' },
+          ],
+        },
+        {
+          chapter_id: 5,
+          title: '第二章',
+          sort_order: 2,
+          word_count: 200,
+          analysis_status: 'analyzed',
+          analyzed_at: '2026-12-02T00:00:00Z',
+          open_issues: 1,
+          by_severity: { info: 1 },
+          by_type: { logic: 1 },
+          top_issues: [],
+        },
+      ],
+      top_issues: [
+        { id: 9, type: 'fact_conflict', severity: 'error', message: '左肩/右肩', excerpt: '右肩', start_offset: 12, end_offset: 14, status: 'open', chapter_id: 4, chapter_title: '第一章' },
+        { id: 7, type: 'logic', severity: 'info', message: '', excerpt: '', start_offset: 0, end_offset: 0, status: 'open', chapter_id: 5, chapter_title: '第二章' },
+      ],
+    }
+
+    const mapped = mapCheckupReport(raw)
+    expect(mapped.book_id).toBe('1')
+    expect(mapped.summary.by_severity).toEqual({ high: 1, medium: 1, low: 1 })
+    expect(mapped.summary.by_type).toEqual({ fact_conflict: 2, logic: 1 })
+    expect(mapped.chapters[0].chapter_id).toBe('4')
+    expect(mapped.chapters[0].analysis_status).toBe('stale')
+    expect(mapped.chapters[0].by_severity).toEqual({ high: 1, medium: 1, low: 0 })
+    expect(mapped.chapters[0].top_issues.map((issue) => issue.id)).toEqual(['9', '8'])
+    expect(mapped.chapters[0].top_issues[0].chapter_id).toBeUndefined()
+    expect(mapped.chapters[1].analysis_status).toBe('analyzed')
+    expect(mapped.top_issues.map((issue) => issue.id)).toEqual(['9', '7'])
+    expect(mapped.top_issues[1].chapter_id).toBe('5')
+    expect(mapped.top_issues[0].severity).toBe('high')
+  })
+
+  it('空报告兜底为 0 与空数组', () => {
+    const mapped = mapCheckupReport({
+      book_id: 1,
+      generated_at: '',
+      summary: {
+        total_chapters: 0,
+        analyzed: 0,
+        stale: 0,
+        unanalyzed: 0,
+        open_issues: 0,
+        by_severity: {},
+        by_type: {},
+      },
+      chapters: [],
+      top_issues: [],
+    })
+    expect(mapped.summary.by_severity).toEqual({ high: 0, medium: 0, low: 0 })
+    expect(mapped.chapters).toEqual([])
+    expect(mapped.top_issues).toEqual([])
   })
 })
 

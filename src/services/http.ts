@@ -12,6 +12,7 @@ import type {
   Chapter,
   ChapterSnapshot,
   ChapterSummary,
+  CheckupReport,
   Character,
   CharacterFact,
   CharacterFactInput,
@@ -48,6 +49,7 @@ import {
   mapChapterSummary,
   mapCharacter,
   mapCharacterSummary,
+  mapCheckupReport,
   mapFact,
   mapForeshadowing,
   mapImportPreview,
@@ -66,6 +68,7 @@ import {
   type BackendBook,
   type BackendChapter,
   type BackendCharacter,
+  type BackendCheckupReport,
   type BackendFact,
   type BackendForeshadow,
   type BackendImportPreview,
@@ -283,4 +286,7 @@ export const httpApi: MoJianApi = {
     ),
   cancelJob: async (jobId: string): Promise<CancelJobResult> =>
     post<CancelJobResult>(`/jobs/${jobId}/cancel`),
+
+  getCheckupReport: async (bookId: string): Promise<CheckupReport> =>
+    mapCheckupReport(await request<BackendCheckupReport>(`/books/${bookId}/checkup-report`)),
 }
