@@ -542,14 +542,14 @@ export const SEED_SETTINGS: SeedSetting[] = [
   {
     id: 'setting-harbor',
     name: '雾港',
-    type: '地点',
+    type: 'location',
     keys: ['雾月', '潮汐', '灯塔'],
     content: '雾港是一座以潮汐和灯塔著称的小港，纪年使用「雾月」。',
   },
   {
     id: 'setting-tide-table',
     name: '潮汐表',
-    type: '道具',
+    type: 'item',
     keys: ['红圈', '铜钥匙'],
     content: '灯塔档案室保存的潮汐记录，红圈标记的日期另有含义。',
   },

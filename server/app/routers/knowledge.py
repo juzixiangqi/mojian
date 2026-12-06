@@ -4,15 +4,17 @@ import json
 from difflib import SequenceMatcher
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from .. import db
 from ..schemas import (
     CharacterPatch,
     FactCreate,
+    FactPatch,
     ForeshadowCreate,
     ForeshadowPatch,
     SettingCreate,
+    SettingPatch,
 )
 from ..serializers import (
     character_out,
@@ -50,6 +52,83 @@ def _get_foreshadow(foreshadow_id: int) -> dict:
     if not row:
         raise HTTPException(status_code=404, detail="伏笔不存在")
     return row
+
+
+def _get_fact(fact_id: int) -> dict:
+    row = db.query_one("SELECT * FROM facts WHERE id = ?", (fact_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="事实不存在")
+    return row
+
+
+def _get_setting(setting_id: int) -> dict:
+    row = db.query_one("SELECT * FROM settings WHERE id = ?", (setting_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="设定不存在")
+    return row
+
+
+def _fact_book_id(fact: dict) -> int:
+    if fact["subject_type"] == "character":
+        row = db.query_one(
+            "SELECT book_id FROM characters WHERE id = ?", (fact["subject_id"],)
+        )
+    else:
+        row = db.query_one(
+            "SELECT book_id FROM settings WHERE id = ?", (fact["subject_id"],)
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="事实关联的主体不存在")
+    return int(row["book_id"])
+
+
+def _validate_fact_range(book_id: int, from_chapter: int, to_chapter: int | None) -> None:
+    if to_chapter is not None and to_chapter < from_chapter:
+        raise HTTPException(status_code=400, detail="valid_to_chapter 不能小于 valid_from_chapter")
+    for value in (from_chapter, to_chapter):
+        if value is None:
+            continue
+        exists = db.query_one(
+            "SELECT id FROM chapters WHERE book_id = ? AND sort_order = ?",
+            (book_id, value),
+        )
+        if not exists:
+            raise HTTPException(
+                status_code=400, detail=f"章节序号 {value} 不属于本书"
+            )
+
+
+def _ensure_fact_no_overlap(
+    fact: dict, from_chapter: int, to_chapter: int | None
+) -> None:
+    rows = db.query_all(
+        """SELECT id, attribute, value, valid_from_chapter, valid_to_chapter
+           FROM facts
+           WHERE subject_type = ? AND subject_id = ? AND attribute = ? AND id <> ?
+           ORDER BY valid_from_chapter, id""",
+        (fact["subject_type"], fact["subject_id"], fact["attribute"], fact["id"]),
+    )
+    conflicts = [
+        row
+        for row in rows
+        if (to_chapter is None or int(row["valid_from_chapter"]) <= to_chapter)
+        and (row["valid_to_chapter"] is None or from_chapter <= int(row["valid_to_chapter"]))
+    ]
+    if conflicts:
+        parts = []
+        for row in conflicts:
+            end = row["valid_to_chapter"]
+            span = (
+                f"第{row['valid_from_chapter']}章至今"
+                if end is None
+                else f"第{row['valid_from_chapter']}-{end}章"
+            )
+            parts.append(
+                f"id={row['id']}（{row['attribute']}={row['value']}，{span}）"
+            )
+        raise HTTPException(
+            status_code=409, detail="事实时间区间重叠：" + "；".join(parts)
+        )
 
 
 @router.get("/books/{book_id}/characters")
@@ -208,6 +287,48 @@ def create_character_fact(character_id: int, payload: FactCreate) -> dict:
     return fact_out(db.query_one("SELECT * FROM facts WHERE id = ?", (fact_id,)))
 
 
+@router.patch("/facts/{fact_id}")
+def patch_fact(fact_id: int, payload: FactPatch) -> dict:
+    fact = _get_fact(fact_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "value" in data:
+        value = (data["value"] or "").strip()
+        if not value:
+            raise HTTPException(status_code=400, detail="事实的 value 不能为空")
+        data["value"] = value
+
+    from_chapter = data.get("valid_from_chapter", fact["valid_from_chapter"])
+    if from_chapter is None:
+        raise HTTPException(status_code=400, detail="valid_from_chapter 不能为空")
+    to_chapter = (
+        data["valid_to_chapter"]
+        if "valid_to_chapter" in data
+        else fact["valid_to_chapter"]
+    )
+    book_id = _fact_book_id(fact)
+    _validate_fact_range(book_id, int(from_chapter), to_chapter)
+    range_changed = (
+        "valid_from_chapter" in data or "valid_to_chapter" in data
+    )
+    if range_changed:
+        _ensure_fact_no_overlap(fact, int(from_chapter), to_chapter)
+
+    if data:
+        assignments = ", ".join(f"{key} = ?" for key in data)
+        db.execute(
+            f"UPDATE facts SET {assignments} WHERE id = ?",
+            tuple(data.values()) + (fact_id,),
+        )
+    return fact_out(_get_fact(fact_id))
+
+
+@router.delete("/facts/{fact_id}", status_code=204)
+def delete_fact(fact_id: int) -> Response:
+    _get_fact(fact_id)
+    db.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
+    return Response(status_code=204)
+
+
 @router.get("/books/{book_id}/settings")
 def list_settings(book_id: int) -> list[dict]:
     _get_book(book_id)
@@ -234,6 +355,35 @@ def create_setting(book_id: int, payload: SettingCreate) -> dict:
         ),
     )
     return setting_out(db.query_one("SELECT * FROM settings WHERE id = ?", (setting_id,)))
+
+
+@router.patch("/settings/{setting_id}")
+def patch_setting(setting_id: int, payload: SettingPatch) -> dict:
+    _get_setting(setting_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="设定名称不能为空")
+        data["name"] = name
+    if "keys" in data:
+        keys = [key.strip() for key in (data["keys"] or []) if key.strip()]
+        data["keys"] = json.dumps(keys, ensure_ascii=False)
+    if data:
+        data["updated_at"] = now_iso()
+        assignments = ", ".join(f"{key} = ?" for key in data)
+        db.execute(
+            f"UPDATE settings SET {assignments} WHERE id = ?",
+            tuple(data.values()) + (setting_id,),
+        )
+    return setting_out(_get_setting(setting_id))
+
+
+@router.delete("/settings/{setting_id}", status_code=204)
+def delete_setting(setting_id: int) -> Response:
+    _get_setting(setting_id)
+    db.execute("DELETE FROM settings WHERE id = ?", (setting_id,))
+    return Response(status_code=204)
 
 
 @router.get("/books/{book_id}/foreshadowings")

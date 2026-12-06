@@ -11,6 +11,7 @@ import type {
   Character,
   CharacterFact,
   CharacterFactInput,
+  CharacterFactPatch,
   CharacterPatch,
   CharacterRelation,
   CharacterSummary,
@@ -28,6 +29,7 @@ import type {
   SaveContentResult,
   Setting,
   SettingInput,
+  SettingPatch,
   TimelineEvent,
 } from '../../types/api'
 import type { MoJianApi } from '../api'
@@ -361,7 +363,7 @@ export const mockApi: MoJianApi = {
     chapter.content = content
     chapter.word_count = countWords(content)
     chapter.updated_at = savedAt
-    return { word_count: chapter.word_count, saved_at: savedAt, updated_at: savedAt }
+    return { word_count: chapter.word_count, saved_at: savedAt, updated_at: savedAt, reindex_status: 'ok' }
   },
 
   async analyzeChapter(chapterId: string): Promise<AnalyzeJob> {
@@ -464,6 +466,35 @@ export const mockApi: MoJianApi = {
     return clone(fact)
   },
 
+  async updateCharacterFact(factId: string, patch: CharacterFactPatch) {
+    await delay(140)
+    for (const character of state.characters) {
+      const fact = character.facts.find((item) => item.id === factId)
+      if (!fact) continue
+      // 与后端一致：value 不能为空，失效章节不能早于生效章节
+      if (patch.value !== undefined && !patch.value.trim()) throw new Error('事实内容不能为空')
+      const from = patch.valid_from_chapter ?? fact.valid_from_chapter
+      const to = patch.valid_to_chapter === undefined ? fact.valid_to_chapter : patch.valid_to_chapter
+      if (to !== null && to < from) throw new Error('失效章节不能早于生效章节')
+      if (patch.value !== undefined) fact.value = patch.value
+      if (patch.valid_from_chapter !== undefined) fact.valid_from_chapter = patch.valid_from_chapter
+      if (patch.valid_to_chapter !== undefined) fact.valid_to_chapter = patch.valid_to_chapter
+      return clone(fact)
+    }
+    throw new Error(`事实不存在：${factId}`)
+  },
+
+  async deleteCharacterFact(factId: string) {
+    await delay(140)
+    for (const character of state.characters) {
+      const index = character.facts.findIndex((item) => item.id === factId)
+      if (index < 0) continue
+      character.facts.splice(index, 1)
+      return
+    }
+    throw new Error(`事实不存在：${factId}`)
+  },
+
   async listSettings(bookId: string) {
     await delay(140)
     return clone(state.settings.filter((setting) => setting.book_id === bookId))
@@ -471,9 +502,26 @@ export const mockApi: MoJianApi = {
 
   async createSetting(bookId: string, input: SettingInput) {
     await delay(140)
+    if (!input.name.trim()) throw new Error('设定名称不能为空')
     const setting: Setting = { id: createId('setting'), book_id: bookId, ...input }
     state.settings.push(setting)
     return clone(setting)
+  },
+
+  async updateSetting(settingId: string, patch: SettingPatch) {
+    await delay(140)
+    const setting = state.settings.find((item) => item.id === settingId)
+    if (!setting) throw new Error(`设定不存在：${settingId}`)
+    if (patch.name !== undefined && !patch.name.trim()) throw new Error('设定名称不能为空')
+    Object.assign(setting, patch)
+    return clone(setting)
+  },
+
+  async deleteSetting(settingId: string) {
+    await delay(140)
+    const index = state.settings.findIndex((item) => item.id === settingId)
+    if (index < 0) throw new Error(`设定不存在：${settingId}`)
+    state.settings.splice(index, 1)
   },
 
   async listForeshadowings(bookId: string, status?: ForeshadowStatus) {

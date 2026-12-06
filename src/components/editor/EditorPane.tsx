@@ -62,9 +62,9 @@ export function EditorPane() {
   const chapterTitle = useBookStore((state) => state.chapter?.title ?? '')
   const issues = useIssueStore((state) => (chapterId ? state.issuesByChapter[chapterId] : undefined))
   const request = useJumpStore((state) => state.request)
-  const conflict = useBookStore((state) => state.conflict)
+  const conflict = useBookStore((state) => (chapterId ? state.conflicts[chapterId] : undefined))
   /** 只处理当前章节的冲突，切到别的章节时不受影响 */
-  const activeConflict = conflict && conflict.chapterId === chapterId ? conflict : null
+  const activeConflict = conflict ?? null
 
   const scrollRef = useRef<HTMLDivElement>(null)
   /** 编辑器当前装载的章节 id，用于把输入内容绑定到正确的章节 */
@@ -80,11 +80,13 @@ export function EditorPane() {
     if (!chapterId) return
     const content = docToPlainText(instance.state.doc)
     useBookStore.getState().setWordCount(countWords(content))
+    // 本地内容按章留一份草稿：切走再切回、或冲突时都不会丢
+    useBookStore.getState().setDraft(chapterId, content)
     pendingRef.current = { chapterId, content }
 
     // 冲突未处理时暂停自动保存，避免反复写服务器
-    const { conflict } = useBookStore.getState()
-    if (conflict && conflict.chapterId === chapterId) return
+    const { conflicts } = useBookStore.getState()
+    if (conflicts[chapterId]) return
 
     if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current)
     autosaveTimerRef.current = window.setTimeout(() => {
@@ -120,7 +122,9 @@ export function EditorPane() {
   useEffect(() => {
     if (!editor || !chapterId || loadedChapterIdRef.current === chapterId) return
     flushPending()
-    const content = useBookStore.getState().chapter?.content ?? ''
+    const state = useBookStore.getState()
+    // 有该章未保存的草稿（含冲突场景）就恢复草稿，否则用服务器正文
+    const content = state.drafts[chapterId] ?? state.chapter?.content ?? ''
     editor.commands.setContent(plainTextToDoc(content), { emitUpdate: false })
     loadedChapterIdRef.current = chapterId
     setHovered(null)

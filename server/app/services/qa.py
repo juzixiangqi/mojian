@@ -37,7 +37,12 @@ async def answer_question(book_id: int, question: str) -> dict[str, Any]:
         )
     alias_hint = _character_alias_hint(book_id, hits)
     alias_block = f"【人物别名】\n{alias_hint}\n\n" if alias_hint else ""
-    user = f"【问题】\n{question}\n\n{alias_block}【原文片段】\n" + "\n\n".join(lines)
+    memory_hint = _memory_hint(book_id, question, hits)
+    memory_block = f"【作者确认的记忆】\n{memory_hint}\n\n" if memory_hint else ""
+    user = (
+        f"【问题】\n{question}\n\n{memory_block}{alias_block}【原文片段】\n"
+        + "\n\n".join(lines)
+    )
 
     data = await llm.complete_json(QA_SYSTEM, user)
     answer = str(data.get("answer") or "").strip() or "原文中未找到相关内容。"
@@ -85,6 +90,101 @@ def collect_cited_chunk_ids(    answer: str, hits: list[dict[str, Any]], raw_cit
     valid = {int(hit["chunk_id"]) for hit in hits}
     cited &= valid
     return [int(hit["chunk_id"]) for hit in hits if int(hit["chunk_id"]) in cited]
+
+
+def _memory_hint(book_id: int, question: str, hits: list[dict[str, Any]]) -> str:
+    """识别问题/片段涉及的人物与设定，取当前有效事实作为作者确认的记忆。"""
+    text = question + "\n" + "\n".join(str(hit.get("text") or "") for hit in hits)
+
+    characters = []
+    for row in db.query_all(
+        "SELECT id, name, aliases FROM characters WHERE book_id = ? ORDER BY id",
+        (book_id,),
+    ):
+        aliases = [str(alias) for alias in loads_list(row["aliases"])]
+        if row["name"] in text or any(alias and alias in text for alias in aliases):
+            characters.append(row)
+
+    settings = []
+    for row in db.query_all(
+        "SELECT * FROM settings WHERE book_id = ? ORDER BY id", (book_id,)
+    ):
+        keys = [str(key) for key in loads_list(row["keys"])]
+        if row["name"] in text or any(key and key in text for key in keys):
+            settings.append(row)
+
+    if not characters and not settings:
+        return ""
+
+    latest = db.query_one(
+        "SELECT COALESCE(MAX(sort_order), 0) AS latest FROM chapters WHERE book_id = ?",
+        (book_id,),
+    )["latest"]
+    facts: list[dict[str, Any]] = []
+    if characters:
+        placeholders = ",".join("?" for _ in characters)
+        facts.extend(
+            db.query_all(
+                f"""SELECT * FROM facts
+                    WHERE subject_type = 'character'
+                      AND subject_id IN ({placeholders})
+                      AND valid_from_chapter <= ?
+                      AND (valid_to_chapter IS NULL OR valid_to_chapter >= ?)
+                    ORDER BY valid_from_chapter, id""",
+                tuple(int(row["id"]) for row in characters) + (latest, latest),
+            )
+        )
+    if settings:
+        placeholders = ",".join("?" for _ in settings)
+        facts.extend(
+            db.query_all(
+                f"""SELECT * FROM facts
+                    WHERE subject_type = 'setting'
+                      AND subject_id IN ({placeholders})
+                      AND valid_from_chapter <= ?
+                      AND (valid_to_chapter IS NULL OR valid_to_chapter >= ?)
+                    ORDER BY valid_from_chapter, id""",
+                tuple(int(row["id"]) for row in settings) + (latest, latest),
+            )
+        )
+
+    chapter_map = _source_chapters(facts)
+    names = {("character", int(row["id"])): row["name"] for row in characters}
+    names.update({("setting", int(row["id"])): row["name"] for row in settings})
+
+    lines: list[str] = []
+    for fact in facts[:40]:
+        subject = names.get((fact["subject_type"], int(fact["subject_id"])), "未知主体")
+        chapter = chapter_map.get(fact["source_chapter_id"])
+        source = (
+            f"第{chapter['sort_order']}章《{chapter['title']}》"
+            if chapter
+            else "作者维护"
+        )
+        excerpt = str(fact["source_excerpt"] or "").strip()
+        suffix = f"，原文摘录：{excerpt[:80]}" if excerpt else ""
+        lines.append(
+            f"- {subject}·{fact['attribute']}：{fact['value']}（来源：{source}{suffix}）"
+        )
+    for setting in settings[:10]:
+        keys = "、".join(str(key) for key in loads_list(setting["keys"])) or "无"
+        content = str(setting["content"] or "").strip()[:300]
+        lines.append(
+            f"- 设定·{setting['name']}（{setting['type']}，触发词：{keys}）：{content}"
+        )
+    return "\n".join(lines)
+
+
+def _source_chapters(facts: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    ids = sorted({int(fact["source_chapter_id"]) for fact in facts if fact["source_chapter_id"]})
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    rows = db.query_all(
+        f"SELECT id, title, sort_order FROM chapters WHERE id IN ({placeholders})",
+        tuple(ids),
+    )
+    return {int(row["id"]): row for row in rows}
 
 
 def _character_alias_hint(book_id: int, hits: list[dict[str, Any]]) -> str:

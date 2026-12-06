@@ -11,6 +11,7 @@ import type {
   Character,
   CharacterFact,
   CharacterFactInput,
+  CharacterFactPatch,
   CharacterPatch,
   CharacterRelation,
   CharacterSummary,
@@ -27,6 +28,7 @@ import type {
   SaveContentResult,
   Setting,
   SettingInput,
+  SettingPatch,
   TimelineEvent,
 } from '../types/api'
 import type { MoJianApi } from './api'
@@ -160,11 +162,21 @@ export const httpApi: MoJianApi = {
     mapCharacter(await patch<BackendCharacter>(`/characters/${characterId}`, body)),
   addCharacterFact: async (characterId: string, input: CharacterFactInput) =>
     mapFact(await post<BackendFact>(`/characters/${characterId}/facts`, input)),
+  updateCharacterFact: async (factId: string, body: CharacterFactPatch) =>
+    mapFact(await patch<BackendFact>(`/facts/${factId}`, body)),
+  deleteCharacterFact: async (factId: string): Promise<void> => {
+    await request<void>(`/facts/${factId}`, { method: 'DELETE' })
+  },
 
   listSettings: async (bookId: string): Promise<Setting[]> =>
     (await request<BackendSetting[]>(`/books/${bookId}/settings`)).map(mapSetting),
   createSetting: async (bookId: string, input: SettingInput) =>
     mapSetting(await post<BackendSetting>(`/books/${bookId}/settings`, input)),
+  updateSetting: async (settingId: string, body: SettingPatch) =>
+    mapSetting(await patch<BackendSetting>(`/settings/${settingId}`, body)),
+  deleteSetting: async (settingId: string): Promise<void> => {
+    await request<void>(`/settings/${settingId}`, { method: 'DELETE' })
+  },
 
   listForeshadowings: async (bookId: string, status?: ForeshadowStatus): Promise<Foreshadowing[]> => {
     // 后端用 planted/advancing/paid_off/abandoned，需要反向映射后再拼查询参数

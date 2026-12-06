@@ -7,10 +7,8 @@ import { formatClock } from '../../utils/format'
 
 export function StatusBar() {
   const wordCount = useBookStore((state) => state.wordCount)
-  const saveStatus = useBookStore((state) => state.saveStatus)
-  const savedAt = useBookStore((state) => state.savedAt)
-  const saveError = useBookStore((state) => state.saveError)
   const chapterId = useBookStore((state) => state.chapter?.id ?? null)
+  const saveState = useBookStore((state) => (chapterId ? state.saveStates[chapterId] : undefined))
 
   const analyzingChapterId = useIssueStore((state) => state.analyzingChapterId)
   const analysisError = useIssueStore((state) => state.analysisError)
@@ -24,11 +22,12 @@ export function StatusBar() {
   const setActiveTab = useAppStore((state) => state.setActiveTab)
   const setRightCollapsed = useAppStore((state) => state.setRightCollapsed)
 
+  const saveStatus = saveState?.status ?? 'idle'
   const saveText = (() => {
     if (saveStatus === 'saving') return '保存中…'
     if (saveStatus === 'conflict') return '保存冲突：服务器有更新版本'
-    if (saveStatus === 'error') return `保存失败：${saveError ?? '未知错误'}`
-    if (saveStatus === 'saved') return `已保存 ${formatClock(savedAt)}`
+    if (saveStatus === 'error') return `保存失败：${saveState?.error ?? '未知错误'}`
+    if (saveStatus === 'saved') return `已保存 ${formatClock(saveState?.savedAt ?? null)}`
     return '已保存'
   })()
 
@@ -42,6 +41,9 @@ export function StatusBar() {
         <span className={saveStatus === 'error' ? 'text-error' : saveStatus === 'conflict' ? 'text-warning' : undefined}>
           {saveText}
         </span>
+
+        {/* 保存成功但索引没重建：只做提示，不算失败 */}
+        {saveState?.reindexFailed ? <span className="text-warning">检索索引待重建</span> : null}
 
         {analyzing ? <span>分析中…</span> : null}
 

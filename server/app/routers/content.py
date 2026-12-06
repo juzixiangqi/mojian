@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
@@ -9,13 +11,12 @@ from ..plugins.types import ContentSavedEvent
 from ..schemas import BookCreate, ChapterContentUpdate, ChapterCreate
 from ..serializers import book_out, chapter_out
 from ..services import vectors
-from ..services.embeddings import EmbeddingError
 from ..services.indexer import reindex_chapter
-from ..services.vectors import VectorError
 from ..text import count_words
 from ..utils import now_iso, now_iso_after
 
 router = APIRouter(tags=["content"])
+logger = logging.getLogger("mojian.content")
 
 
 def get_book_or_404(book_id: int) -> dict:
@@ -118,13 +119,23 @@ async def save_chapter_content(chapter_id: int, payload: ChapterContentUpdate):
         content=content,
         word_count=word_count,
     )
+    reindex_status = "ok"
     try:
         await plugin_registry.invoke(CONTENT_SAVED, event)
-    except (EmbeddingError, VectorError) as exc:
-        raise HTTPException(
-            status_code=502, detail=f"正文已保存，但向量索引失败：{exc}"
-        ) from exc
-    return {"word_count": word_count, "saved_at": timestamp, "updated_at": timestamp}
+    except Exception as exc:
+        # 正文已落库，索引失败不再让保存失败；后续分析/再次保存会重建索引。
+        reindex_status = "failed"
+        logger.warning(
+            "章节索引重建失败 chapter_id=%s: %s", chapter_id, exc, exc_info=True
+        )
+    if reindex_status == "ok" and not vectors.is_enabled():
+        reindex_status = "skipped"
+    return {
+        "word_count": word_count,
+        "saved_at": timestamp,
+        "updated_at": timestamp,
+        "reindex_status": reindex_status,
+    }
 
 
 def _version_conflict(chapter_id: int, fallback: str | None) -> JSONResponse:

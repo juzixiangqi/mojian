@@ -35,11 +35,24 @@ class FactCreate(BaseModel):
     valid_to_chapter: int | None = None
 
 
+class FactPatch(BaseModel):
+    value: str | None = None
+    valid_from_chapter: int | None = None
+    valid_to_chapter: int | None = None
+
+
 class SettingCreate(BaseModel):
     name: str = Field(min_length=1)
     type: SettingType = "other"
     keys: list[str] = Field(default_factory=list)
     content: str = ""
+
+
+class SettingPatch(BaseModel):
+    name: str | None = None
+    type: SettingType | None = None
+    keys: list[str] | None = None
+    content: str | None = None
 
 
 class ForeshadowCreate(BaseModel):

@@ -42,6 +42,8 @@ export interface SaveContentResult {
   saved_at: string
   /** 本次保存产生的版本时间戳，作为下一次保存的 base_updated_at */
   updated_at?: string
+  /** 检索索引重建结果；failed 只提示，不算保存失败 */
+  reindex_status?: 'ok' | 'failed' | 'skipped'
 }
 
 /** POST /chapters/{id}/analyze 的响应 */
@@ -157,6 +159,14 @@ export interface CharacterFactInput {
   valid_to_chapter?: number
 }
 
+/** PATCH /facts/{id}：只提交作者改动过的字段 */
+export interface CharacterFactPatch {
+  value?: string
+  valid_from_chapter?: number
+  /** null 表示至今有效 */
+  valid_to_chapter?: number | null
+}
+
 /** 世界观设定 */
 export interface Setting {
   id: string
@@ -173,6 +183,9 @@ export interface SettingInput {
   keys: string[]
   content: string
 }
+
+/** PATCH /settings/{id} */
+export type SettingPatch = Partial<SettingInput>
 
 /** 伏笔状态：未回收 | 推进中 | 已回收 | 已遗忘（假设） */
 export type ForeshadowStatus = 'open' | 'in_progress' | 'resolved' | 'forgotten'

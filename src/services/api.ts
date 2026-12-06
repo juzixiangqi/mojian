@@ -10,6 +10,7 @@ import type {
   Character,
   CharacterFact,
   CharacterFactInput,
+  CharacterFactPatch,
   CharacterPatch,
   CharacterRelation,
   CharacterSummary,
@@ -26,6 +27,7 @@ import type {
   SaveContentResult,
   Setting,
   SettingInput,
+  SettingPatch,
   TimelineEvent,
 } from '../types/api'
 import { httpApi } from './http'
@@ -59,10 +61,15 @@ export interface MoJianApi {
   listRelations(bookId: string): Promise<CharacterRelation[]>
   updateCharacter(characterId: string, patch: CharacterPatch): Promise<Character>
   addCharacterFact(characterId: string, input: CharacterFactInput): Promise<CharacterFact>
+  /** 修正一条事实；只提交改动的字段，null 表示取消失效章节 */
+  updateCharacterFact(factId: string, patch: CharacterFactPatch): Promise<CharacterFact>
+  deleteCharacterFact(factId: string): Promise<void>
 
   // 世界观设定
   listSettings(bookId: string): Promise<Setting[]>
   createSetting(bookId: string, input: SettingInput): Promise<Setting>
+  updateSetting(settingId: string, patch: SettingPatch): Promise<Setting>
+  deleteSetting(settingId: string): Promise<void>
 
   // 伏笔
   listForeshadowings(bookId: string, status?: ForeshadowStatus): Promise<Foreshadowing[]>
