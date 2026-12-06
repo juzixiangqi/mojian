@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, HTTPException
 
 from .. import db, llm
 from ..jobs import job_queue
 from ..routers.content import get_book_or_404, get_chapter_or_404
-from ..schemas import IssuePatch, QueryRequest
+from ..schemas import BatchAnalyzeRequest, IssuePatch, QueryRequest
 from ..serializers import issue_out, job_out
-from ..services import qa
+from ..services import batch, qa
 from ..services.embeddings import EmbeddingError
 from ..services.vectors import VectorError
 from ..utils import now_iso
@@ -48,12 +50,103 @@ async def analyze_chapter(chapter_id: int) -> dict:
     return {"job_id": job_id}
 
 
+@router.get("/books/{book_id}/analysis-candidates")
+def analysis_candidates(book_id: int) -> dict:
+    get_book_or_404(book_id)
+    rows = batch.book_chapters(book_id)
+    chapters = [
+        {
+            "id": int(row["id"]),
+            "title": row["title"] or "",
+            "sort_order": int(row["sort_order"] or 0),
+            "word_count": int(row["word_count"] or 0),
+            "analyzed_at": row["analyzed_at"],
+            "content_changed": batch.needs_analysis(row),
+        }
+        for row in rows
+    ]
+    candidates = sum(1 for chapter in chapters if chapter["content_changed"])
+    return {"total": len(chapters), "candidates": candidates, "chapters": chapters}
+
+
+@router.post("/books/{book_id}/analyze-batch", status_code=202)
+async def analyze_book_batch(book_id: int, payload: BatchAnalyzeRequest) -> dict:
+    get_book_or_404(book_id)
+    if not llm.is_configured():
+        raise HTTPException(status_code=400, detail=LLM_NOT_CONFIGURED_MESSAGE)
+    try:
+        selected, skipped = batch.select_chapters(
+            book_id, payload.chapter_ids, payload.include_analyzed
+        )
+    except batch.InvalidChapterIds as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not selected:
+        raise HTTPException(status_code=400, detail="没有需要分析的章节")
+
+    existing = db.query_one(
+        """SELECT id FROM jobs
+           WHERE type = ? AND target_id = ? AND status IN ('queued', 'running')
+           ORDER BY id DESC LIMIT 1""",
+        (batch.BATCH_JOB_TYPE, book_id),
+    )
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"该书已有进行中的批量分析任务（job_id={existing['id']}），"
+                "请等待完成或先取消"
+            ),
+        )
+
+    selected_ids = [int(row["id"]) for row in selected]
+    timestamp = now_iso()
+    job_id = db.execute(
+        """INSERT INTO jobs(type, target_id, status, progress, message, payload,
+                            progress_json, created_at, updated_at)
+           VALUES(?, ?, 'queued', 0, '排队中', ?, ?, ?, ?)""",
+        (
+            batch.BATCH_JOB_TYPE,
+            book_id,
+            json.dumps({"chapter_ids": selected_ids}, ensure_ascii=False),
+            json.dumps(batch.progress_payload(len(selected_ids)), ensure_ascii=False),
+            timestamp,
+            timestamp,
+        ),
+    )
+    await job_queue.enqueue(job_id)
+    return {"job_id": job_id, "total": len(selected_ids), "skipped": skipped}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: int) -> dict:
+    job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+    if not job:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if job["status"] in ("done", "error", "canceled"):
+        raise HTTPException(
+            status_code=409, detail=f"任务已结束（状态：{job['status']}），无法取消"
+        )
+    if job["type"] != batch.BATCH_JOB_TYPE:
+        raise HTTPException(status_code=409, detail="该任务不支持取消")
+    db.execute(
+        "UPDATE jobs SET cancel_requested = 1, message = ?, updated_at = ? WHERE id = ?",
+        ("已请求取消，将在当前章节结束后停止", now_iso(), job_id),
+    )
+    return {"status": "canceling"}
+
+
 @router.get("/jobs/{job_id}")
 def get_job(job_id: int) -> dict:
     job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
     if not job:
         raise HTTPException(status_code=404, detail="任务不存在")
-    return job_out(job)
+    chapter_title = None
+    if job["type"] == "analyze" and job["target_id"] is not None:
+        chapter = db.query_one(
+            "SELECT title FROM chapters WHERE id = ?", (job["target_id"],)
+        )
+        chapter_title = chapter["title"] if chapter else None
+    return job_out(job, chapter_title=chapter_title)
 
 
 @router.get("/chapters/{chapter_id}/issues")

@@ -140,21 +140,64 @@ def issue_out(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def job_out(row: dict[str, Any]) -> dict[str, Any]:
-    result = None
-    if row["result"]:
-        try:
-            result = json.loads(row["result"])
-        except (TypeError, ValueError):
-            result = None
-    # 契约对外状态为 pending|running|done|error，内部排队态 queued 映射为 pending
+def _parse_json(value: Any) -> Any:
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _job_progress(row: dict[str, Any], result: Any, status: str, chapter_title: Any) -> dict:
+    """批量任务读取持久化进度快照；单章任务按 0/1 合成同结构对象。"""
+    snapshot = _parse_json(row.get("progress_json"))
+    if isinstance(snapshot, dict):
+        return {
+            "total": int(snapshot.get("total") or 0),
+            "completed": int(snapshot.get("completed") or 0),
+            "failed": int(snapshot.get("failed") or 0),
+            "current_chapter_id": snapshot.get("current_chapter_id"),
+            "current_chapter_title": snapshot.get("current_chapter_title"),
+            "issues_found": int(snapshot.get("issues_found") or 0),
+        }
+    if row.get("type") == "analyze":
+        chapter_id = row.get("target_id")
+        running = status in ("pending", "running")
+        issues_found = 0
+        if isinstance(result, dict):
+            try:
+                issues_found = int(result.get("issues_created") or 0)
+            except (TypeError, ValueError):
+                issues_found = 0
+        return {
+            "total": 1,
+            "completed": 1 if status == "done" else 0,
+            "failed": 1 if status == "error" else 0,
+            "current_chapter_id": chapter_id if running else None,
+            "current_chapter_title": chapter_title if running else None,
+            "issues_found": issues_found,
+        }
+    return {
+        "total": 0,
+        "completed": 0,
+        "failed": 0,
+        "current_chapter_id": None,
+        "current_chapter_title": None,
+        "issues_found": 0,
+    }
+
+
+def job_out(row: dict[str, Any], *, chapter_title: str | None = None) -> dict[str, Any]:
+    result = _parse_json(row["result"])
+    # 契约对外状态为 pending|running|done|error|canceled，内部排队态 queued 映射为 pending
     status = "pending" if row["status"] == "queued" else row["status"]
     return {
         "id": row["id"],
         "type": row["type"],
         "target_id": row["target_id"],
         "status": status,
-        "progress": row["progress"] or 0,
+        "progress": _job_progress(row, result, status, chapter_title),
         "message": row["message"] or "",
         "result": result,
         "created_at": row["created_at"],

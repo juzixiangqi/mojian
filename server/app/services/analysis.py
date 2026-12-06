@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from typing import Any, Callable
@@ -21,6 +22,11 @@ SEVERITIES = {"error", "warning", "info"}
 
 ProgressFn = Callable[[int, str], None]
 logger = logging.getLogger("mojian.analysis")
+
+
+def content_hash(content: str) -> str:
+    """章节正文指纹，用于判断分析结果是否已过期。"""
+    return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
 
 
 async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
@@ -196,6 +202,12 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
         logger.warning(
             "章节快照生成失败 chapter_id=%s: %s", chapter_id, exc
         )
+
+    progress(99, "记录分析指纹")
+    db.execute(
+        "UPDATE chapters SET analyzed_content_hash = ?, analyzed_at = ? WHERE id = ?",
+        (content_hash(content), now_iso(), chapter_id),
+    )
 
     progress(100, "分析完成")
     return {

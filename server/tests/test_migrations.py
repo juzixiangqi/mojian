@@ -28,7 +28,7 @@ def _table_names(conn: sqlite3.Connection) -> set[str]:
 def test_fresh_database_applies_all_migrations(tmp_path: Path):
     conn = _connect(tmp_path / "fresh.db")
     try:
-        assert db.apply_migrations(conn) == ["001", "002", "003"]
+        assert db.apply_migrations(conn) == ["001", "002", "003", "004"]
         tables = _table_names(conn)
         assert {
             "books",
@@ -54,13 +54,21 @@ def test_fresh_database_applies_all_migrations(tmp_path: Path):
             for row in conn.execute("PRAGMA table_info(timeline_events)").fetchall()
         }
         assert "evidence_quote" in columns
+        chapter_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(chapters)").fetchall()
+        }
+        assert {"analyzed_content_hash", "analyzed_at"} <= chapter_columns
+        job_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        assert {"cancel_requested", "payload", "progress_json"} <= job_columns
         versions = [
             row["version"]
             for row in conn.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert versions == ["001", "002", "003"]
+        assert versions == ["001", "002", "003", "004"]
         # 重复启动不再执行
         assert db.apply_migrations(conn) == []
     finally:
@@ -84,7 +92,7 @@ def test_existing_database_is_taken_over_without_data_loss(tmp_path: Path):
         )
         assert "schema_migrations" not in _table_names(conn)
 
-        assert db.apply_migrations(conn) == ["001", "002", "003"]
+        assert db.apply_migrations(conn) == ["001", "002", "003", "004"]
         assert conn.execute("SELECT title FROM books WHERE id = 1").fetchone()["title"] == "旧书"
         event = conn.execute(
             "SELECT description, evidence_quote FROM timeline_events WHERE id = 1"

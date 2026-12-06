@@ -8,6 +8,7 @@ import logging
 from . import db, llm
 from .plugins.registry import plugin_registry
 from .services.analysis import run_analysis
+from .services.batch import BATCH_JOB_TYPE, JobCanceled, run_book_batch
 from .services.embeddings import EmbeddingError
 from .services.vectors import VectorError
 from .utils import now_iso
@@ -59,9 +60,10 @@ class JobQueue:
         job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
         if not job:
             return
+        is_batch = str(job["type"]) == BATCH_JOB_TYPE
         db.execute(
             "UPDATE jobs SET status = 'running', progress = 0, message = ?, updated_at = ? WHERE id = ?",
-            ("开始分析", now_iso(), job_id),
+            ("开始批量分析" if is_batch else "开始分析", now_iso(), job_id),
         )
 
         def progress(percent: int, message: str) -> None:
@@ -71,15 +73,26 @@ class JobQueue:
             )
 
         try:
-            handler = plugin_registry.resolve_job_type(str(job["type"]))
-            if handler is None:
-                raise ValueError(f"未知任务类型: {job['type']}")
-            result = handler(int(job["target_id"]), progress)
-            if inspect.isawaitable(result):
-                result = await result
-            db.execute(
-                "UPDATE jobs SET status = 'done', progress = 100, message = ?, result = ?, updated_at = ? WHERE id = ?",
-                ("分析完成", json.dumps(result, ensure_ascii=False), now_iso(), job_id),
+            if is_batch:
+                result = await run_book_batch(int(job["target_id"]), job_id, progress)
+                _finish_batch_job(job_id, result, status="done", message="批量分析完成")
+            else:
+                handler = plugin_registry.resolve_job_type(str(job["type"]))
+                if handler is None:
+                    raise ValueError(f"未知任务类型: {job['type']}")
+                result = handler(int(job["target_id"]), progress)
+                if inspect.isawaitable(result):
+                    result = await result
+                db.execute(
+                    "UPDATE jobs SET status = 'done', progress = 100, message = ?, result = ?, updated_at = ? WHERE id = ?",
+                    ("分析完成", json.dumps(result, ensure_ascii=False), now_iso(), job_id),
+                )
+        except JobCanceled as exc:
+            _finish_batch_job(
+                job_id,
+                exc.result,
+                status="canceled",
+                message=f"任务已取消（已完成 {int(exc.result.get('completed') or 0)} 章）",
             )
         except asyncio.CancelledError:
             db.execute(
@@ -92,6 +105,40 @@ class JobQueue:
                 "UPDATE jobs SET status = 'error', message = ?, updated_at = ? WHERE id = ?",
                 (_friendly_error(exc), now_iso(), job_id),
             )
+
+
+def _finish_batch_job(
+    job_id: int, result: dict, *, status: str, message: str
+) -> None:
+    """把批量汇总同时写入 result 与进度快照，取消时已完成章节的结果也在。"""
+    snapshot = {
+        "total": int(result.get("total") or 0),
+        "completed": int(result.get("completed") or 0),
+        "failed": int(result.get("failed") or 0),
+        "current_chapter_id": None,
+        "current_chapter_title": None,
+        "issues_found": int(result.get("issues_found") or 0),
+    }
+    total = max(1, snapshot["total"])
+    percent = (
+        100
+        if status == "done"
+        else int(100 * (snapshot["completed"] + snapshot["failed"]) / total)
+    )
+    db.execute(
+        """UPDATE jobs SET status = ?, progress = ?, message = ?, result = ?,
+                          progress_json = ?, updated_at = ?
+           WHERE id = ?""",
+        (
+            status,
+            percent,
+            message,
+            json.dumps(result, ensure_ascii=False),
+            json.dumps(snapshot, ensure_ascii=False),
+            now_iso(),
+            job_id,
+        ),
+    )
 
 
 def _friendly_error(exc: Exception) -> str:

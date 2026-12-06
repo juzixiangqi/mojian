@@ -81,3 +81,8 @@ class IssuePatch(BaseModel):
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=1)
+
+
+class BatchAnalyzeRequest(BaseModel):
+    chapter_ids: list[int] | None = None
+    include_analyzed: bool = False

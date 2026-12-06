@@ -231,10 +231,32 @@ def _migration_003(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _migration_004(conn: sqlite3.Connection) -> None:
+    """全书体检：章节分析指纹 + 任务取消/进度/载荷。旧库按列存在性安全补齐。"""
+    chapter_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(chapters)").fetchall()
+    }
+    if "analyzed_content_hash" not in chapter_columns:
+        conn.execute("ALTER TABLE chapters ADD COLUMN analyzed_content_hash TEXT")
+    if "analyzed_at" not in chapter_columns:
+        conn.execute("ALTER TABLE chapters ADD COLUMN analyzed_at TEXT")
+
+    job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+    if "cancel_requested" not in job_columns:
+        conn.execute(
+            "ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0"
+        )
+    if "payload" not in job_columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN payload TEXT")
+    if "progress_json" not in job_columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN progress_json TEXT")
+
+
 MIGRATIONS: tuple[tuple[str, Callable[[sqlite3.Connection], None]], ...] = (
     ("001", _migration_001),
     ("002", _migration_002),
     ("003", _migration_003),
+    ("004", _migration_004),
 )
 
 
