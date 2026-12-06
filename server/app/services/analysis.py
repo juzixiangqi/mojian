@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 from typing import Any, Callable
@@ -12,9 +11,9 @@ from ..plugins.registry import ANALYSIS_CHECK, plugin_registry
 from ..plugins.types import AnalysisContext, IssueDraft, IssueTypeSpec
 from ..prompts import CHECK_SYSTEM, EXTRACT_SYSTEM
 from ..serializers import loads_list
-from ..text import chunk_ranges, detect_repetitions, find_quote
+from ..text import chunk_ranges, content_hash, detect_repetitions, find_quote
 from ..utils import now_iso
-from . import knowledge, names, resources, snapshots, vectors
+from . import knowledge, names, resources, snapshots, summaries, vectors
 from .indexer import reindex_chapter
 
 ISSUE_TYPES = {"fact_conflict", "logic", "timeline", "repetition", "pov", "foreshadow_suggestion", "resource"}
@@ -22,11 +21,6 @@ SEVERITIES = {"error", "warning", "info"}
 
 ProgressFn = Callable[[int, str], None]
 logger = logging.getLogger("mojian.analysis")
-
-
-def content_hash(content: str) -> str:
-    """章节正文指纹，用于判断分析结果是否已过期。"""
-    return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
 
 
 async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
@@ -191,6 +185,17 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
     progress(94, "写入检查结果")
     issues_created = _save_issues(chapter_id, issue_items)
 
+    progress(95, "生成章节摘要")
+    summary_written = False
+    summary_warning = None
+    try:
+        summary_data = await summaries.generate(chapter)
+        summaries.save(chapter_id, book_id, content, summary_data)
+        summary_written = True
+    except Exception as exc:  # 摘要失败不影响分析结果，也不删旧摘要
+        summary_warning = f"章节摘要生成失败：{type(exc).__name__}: {str(exc)[:200]}"
+        logger.warning("章节摘要生成失败 chapter_id=%s: %s", chapter_id, exc)
+
     progress(97, "生成章节快照")
     snapshot_status = "ok"
     snapshot_warning = None
@@ -203,7 +208,7 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
             "章节快照生成失败 chapter_id=%s: %s", chapter_id, exc
         )
 
-    progress(99, "记录分析指纹")
+    progress(98, "记录分析指纹")
     db.execute(
         "UPDATE chapters SET analyzed_content_hash = ?, analyzed_at = ? WHERE id = ?",
         (content_hash(content), now_iso(), chapter_id),
@@ -225,6 +230,8 @@ async def run_analysis(chapter_id: int, progress: ProgressFn) -> dict[str, Any]:
         "resource_warnings": resource_warnings,
         "snapshot_status": snapshot_status,
         "snapshot_warning": snapshot_warning,
+        "summary_written": summary_written,
+        "summary_warning": summary_warning,
         "plugin_failures": plugin_failures,
     }
 

@@ -8,7 +8,7 @@ from .. import db, llm
 from ..prompts import QA_SYSTEM
 from ..serializers import loads_list
 from ..text import map_chunk_offsets
-from . import retrieval
+from . import retrieval, summaries
 
 _FRAGMENT_RE = re.compile(r"\[?片段\s*(\d+)\]?")
 
@@ -39,8 +39,15 @@ async def answer_question(book_id: int, question: str) -> dict[str, Any]:
     alias_block = f"【人物别名】\n{alias_hint}\n\n" if alias_hint else ""
     memory_hint = _memory_hint(book_id, question, hits)
     memory_block = f"【作者确认的记忆】\n{memory_hint}\n\n" if memory_hint else ""
+    current_order = max(
+        (int(info.get("sort_order") or 0) for info in chapters.values()), default=0
+    )
+    summary_hint = (
+        summaries.prior_block(book_id, current_order) if current_order else ""
+    )
+    summary_block = f"{summary_hint}\n\n" if summary_hint else ""
     user = (
-        f"【问题】\n{question}\n\n{memory_block}{alias_block}【原文片段】\n"
+        f"【问题】\n{question}\n\n{summary_block}{memory_block}{alias_block}【原文片段】\n"
         + "\n\n".join(lines)
     )
 

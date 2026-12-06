@@ -6,7 +6,7 @@ from typing import Any
 from .. import db
 from ..serializers import loads_list
 from ..utils import now_iso
-from . import resources
+from . import resources, summaries
 
 
 def _facts_for(character_id: int, chapter_no: int) -> list[dict[str, Any]]:
@@ -112,6 +112,7 @@ def build_snapshot(book_id: int, chapter_id: int, chapter_no: int) -> dict[str, 
         "relations": _relations(book_id, chapter_no),
         "resources": resources.aggregate_resources(book_id, chapter_no),
         "foreshadowings": foreshadows,
+        "summary": summaries.get(chapter_id),
         "issues": {
             "total": len(issue_rows),
             "by_type": by_type,

@@ -1669,6 +1669,50 @@
         ]
       }
     },
+    "/api/chapters/{chapter_id}/summary": {
+      "get": {
+        "operationId": "get_chapter_summary_api_chapters__chapter_id__summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chapter_id",
+            "required": true,
+            "schema": {
+              "title": "Chapter Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Chapter Summary Api Chapters  Chapter Id  Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chapter Summary",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/characters/{character_id}": {
       "get": {
         "operationId": "get_character_api_characters__character_id__get",

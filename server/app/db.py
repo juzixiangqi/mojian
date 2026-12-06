@@ -252,11 +252,33 @@ def _migration_004(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE jobs ADD COLUMN progress_json TEXT")
 
 
+MIGRATION_005_SQL = """
+CREATE TABLE IF NOT EXISTS chapter_summaries(
+    chapter_id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    key_events TEXT DEFAULT '[]',
+    characters TEXT DEFAULT '[]',
+    open_threads TEXT DEFAULT '[]',
+    content_hash TEXT,
+    generated_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_summaries_book ON chapter_summaries(book_id);
+"""
+
+
+def _migration_005(conn: sqlite3.Connection) -> None:
+    for statement in _split_statements(MIGRATION_005_SQL):
+        conn.execute(statement)
+
+
 MIGRATIONS: tuple[tuple[str, Callable[[sqlite3.Connection], None]], ...] = (
     ("001", _migration_001),
     ("002", _migration_002),
     ("003", _migration_003),
     ("004", _migration_004),
+    ("005", _migration_005),
 )
 
 

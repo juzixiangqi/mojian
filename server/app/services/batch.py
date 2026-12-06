@@ -154,12 +154,14 @@ def _summary(
     issues_found: int,
     failures: list[dict[str, Any]],
     started: float,
+    summaries_written: int,
 ) -> dict[str, Any]:
     return {
         "total": total,
         "completed": completed,
         "failed": failed,
         "issues_found": issues_found,
+        "summaries_written": summaries_written,
         "failures": failures,
         "elapsed_seconds": round(time.monotonic() - started, 1),
     }
@@ -181,6 +183,7 @@ async def run_book_batch(
     completed = 0
     failed = 0
     issues_found = 0
+    summaries_written = 0
     failures: list[dict[str, Any]] = []
     started = time.monotonic()
     _write_progress(job_id, total, completed, failed, None, None, issues_found)
@@ -189,7 +192,10 @@ async def run_book_batch(
         # 取消只在章节之间生效：当前章会跑完，已完成章节的结果保留。
         if _cancel_requested(job_id):
             raise JobCanceled(
-                _summary(total, completed, failed, issues_found, failures, started)
+                _summary(
+                    total, completed, failed, issues_found, failures, started,
+                    summaries_written,
+                )
             )
         chapter = db.query_one(
             "SELECT id, title FROM chapters WHERE id = ?", (chapter_id,)
@@ -207,6 +213,8 @@ async def run_book_batch(
             result = await run_analysis(chapter_id, progress)
             completed += 1
             issues_found += int(result.get("issues_created") or 0)
+            if result.get("summary_written"):
+                summaries_written += 1
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # 单章失败继续下一章
@@ -216,4 +224,6 @@ async def run_book_batch(
             )
         _write_progress(job_id, total, completed, failed, None, None, issues_found)
 
-    return _summary(total, completed, failed, issues_found, failures, started)
+    return _summary(
+        total, completed, failed, issues_found, failures, started, summaries_written
+    )

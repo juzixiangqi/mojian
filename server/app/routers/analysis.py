@@ -9,9 +9,10 @@ from ..jobs import job_queue
 from ..routers.content import get_book_or_404, get_chapter_or_404
 from ..schemas import BatchAnalyzeRequest, IssuePatch, QueryRequest
 from ..serializers import issue_out, job_out
-from ..services import batch, qa
+from ..services import batch, qa, summaries
 from ..services.embeddings import EmbeddingError
 from ..services.vectors import VectorError
+from ..text import content_hash
 from ..utils import now_iso
 
 router = APIRouter(tags=["analysis"])
@@ -125,6 +126,7 @@ def checkup_report(book_id: int) -> dict:
         grouped.setdefault(int(row["chapter_id"]), []).append(row)
 
     titles = {int(chapter["id"]): chapter["title"] or "" for chapter in chapters}
+    summary_rows = summaries.book_map(book_id)
     status_counts = {"analyzed": 0, "stale": 0, "unanalyzed": 0}
     chapter_items = []
     for chapter in chapters:
@@ -138,6 +140,13 @@ def checkup_report(book_id: int) -> dict:
             analysis_status = "analyzed"
         status_counts[analysis_status] += 1
         by_severity, by_type = _issue_counts(chapter_rows)
+        summary_row = summary_rows.get(chapter_id)
+        summary_stale = bool(
+            summary_row
+            and summary_row.get("content_hash")
+            and summary_row["content_hash"]
+            != content_hash(chapter.get("content") or "")
+        )
         chapter_items.append(
             {
                 "chapter_id": chapter_id,
@@ -149,6 +158,8 @@ def checkup_report(book_id: int) -> dict:
                 "open_issues": len(chapter_rows),
                 "by_severity": by_severity,
                 "by_type": by_type,
+                "summary": summary_row["summary"] if summary_row else None,
+                "summary_stale": summary_stale,
                 "top_issues": [
                     _issue_brief(row) for row in chapter_rows[:CHAPTER_TOP_ISSUES]
                 ],
@@ -255,6 +266,17 @@ def cancel_job(job_id: int) -> dict:
         ("已请求取消，将在当前章节结束后停止", now_iso(), job_id),
     )
     return {"status": "canceling"}
+
+
+@router.get("/chapters/{chapter_id}/summary")
+def get_chapter_summary(chapter_id: int) -> dict:
+    get_chapter_or_404(chapter_id)
+    data = summaries.get(chapter_id)
+    if data is None:
+        raise HTTPException(
+            status_code=404, detail="该章节还没有摘要，请先分析该章节"
+        )
+    return data
 
 
 @router.get("/jobs/{job_id}")

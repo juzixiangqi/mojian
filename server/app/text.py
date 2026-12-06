@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 
@@ -30,6 +31,11 @@ _PUNCT_CHARS = set("，。！？、；：“”‘’（）《》〈〉【】〔
 def count_words(text: str) -> int:
     """中文小说按非空白字符计数。"""
     return len(_WS_RE.sub("", text or ""))
+
+
+def content_hash(content: str) -> str:
+    """正文指纹，用于判断分析/摘要是否过期。"""
+    return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
 
 
 def _is_cjk(ch: str) -> bool:
