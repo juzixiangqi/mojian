@@ -12,6 +12,7 @@ from typing import Any
 
 from .config import load_plugin_config
 from .manifest import ManifestError, PluginManifest, load_manifest
+from .migrations import PluginMigrationError, run_plugin_migrations
 from .registry import PluginRegistry, plugin_registry
 from .types import PluginContext
 
@@ -107,7 +108,13 @@ class PluginManager:
                 continue
 
             try:
+                run_plugin_migrations(manifest.id, manifest.migrations_dir)
                 self._load_backend(manifest)
+            except PluginMigrationError as exc:
+                self._registry.remove_plugin(manifest.id)
+                status.error = str(exc)
+                logger.warning("插件迁移失败 id=%s: %s", manifest.id, exc)
+                continue
             except Exception as exc:
                 self._registry.remove_plugin(manifest.id)
                 status.error = f"加载失败：{type(exc).__name__}: {exc}"
@@ -123,8 +130,10 @@ class PluginManager:
         result = []
         for status in self._statuses:
             item = status.as_dict()
+            item["last_error"] = self._registry.plugin_error(status.id)
+            item["circuit_open"] = self._registry.is_open(status.id)
             if item["error"] is None and status.backend_loaded:
-                item["error"] = self._registry.plugin_error(status.id)
+                item["error"] = item["last_error"]
             result.append(item)
         return result
 

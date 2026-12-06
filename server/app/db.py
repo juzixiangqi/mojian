@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .config import get_settings
+from .utils import now_iso
 
-SCHEMA = """
+BASELINE_SQL = """
 CREATE TABLE IF NOT EXISTS books(
     id INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
@@ -134,6 +136,13 @@ CREATE TABLE IF NOT EXISTS vector_meta(
     value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS plugin_migrations(
+    plugin_id TEXT NOT NULL,
+    version TEXT NOT NULL,
+    applied_at TEXT,
+    PRIMARY KEY(plugin_id, version)
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     text,
     content='chunks',
@@ -153,6 +162,9 @@ CREATE INDEX IF NOT EXISTS idx_relations_from ON relations(from_character_id);
 CREATE INDEX IF NOT EXISTS idx_relations_to ON relations(to_character_id);
 """
 
+# 兼容旧引用名
+SCHEMA = BASELINE_SQL
+
 try:
     import sqlite_vec
 except Exception as _exc:  # pragma: no cover - 依赖缺失时延迟报错
@@ -165,11 +177,69 @@ _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
 
 
+def _split_statements(sql: str) -> list[str]:
+    cleaned = re.sub(r"--[^\n]*", "", sql or "")
+    return [statement.strip() for statement in cleaned.split(";") if statement.strip()]
+
+
+def _migration_001(conn: sqlite3.Connection) -> None:
+    for statement in _split_statements(BASELINE_SQL):
+        conn.execute(statement)
+
+
+def _migration_002(conn: sqlite3.Connection) -> None:
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(timeline_events)").fetchall()
+    }
+    if "evidence_quote" not in columns:
+        conn.execute("ALTER TABLE timeline_events ADD COLUMN evidence_quote TEXT DEFAULT ''")
+
+
+MIGRATIONS: tuple[tuple[str, Callable[[sqlite3.Connection], None]], ...] = (
+    ("001", _migration_001),
+    ("002", _migration_002),
+)
+
+
+def apply_migrations(
+    conn: sqlite3.Connection,
+    migrations: tuple[tuple[str, Callable[[sqlite3.Connection], None]], ...] | None = None,
+) -> list[str]:
+    """按版本顺序执行未应用迁移；每个版本独立事务，失败回滚并抛错。"""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations("
+        "version TEXT PRIMARY KEY, applied_at TEXT)"
+    )
+    applied = {
+        str(row["version"])
+        for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
+    }
+    executed: list[str] = []
+    for version, migrate in migrations or MIGRATIONS:
+        if version in applied:
+            continue
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            migrate(conn)
+            conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                (version, now_iso()),
+            )
+            conn.execute("COMMIT")
+        except Exception as exc:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise RuntimeError(f"schema 迁移 {version} 失败：{exc}") from exc
+        executed.append(version)
+        applied.add(version)
+    return executed
+
+
 def _connect() -> sqlite3.Connection:
     global _VEC_LOAD_ERROR
     path = Path(get_settings().db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -182,19 +252,8 @@ def _connect() -> sqlite3.Connection:
             _VEC_LOAD_ERROR = None
         except Exception as exc:
             _VEC_LOAD_ERROR = f"sqlite-vec 扩展加载失败：{exc}"
-    conn.executescript(SCHEMA)
-    _migrate(conn)
-    conn.commit()
+    apply_migrations(conn)
     return conn
-
-
-def _migrate(conn: sqlite3.Connection) -> None:
-    """轻量迁移：给已有库补新增列（CREATE TABLE IF NOT EXISTS 不会改动旧表）。"""
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(timeline_events)").fetchall()
-    }
-    if "evidence_quote" not in columns:
-        conn.execute("ALTER TABLE timeline_events ADD COLUMN evidence_quote TEXT DEFAULT ''")
 
 
 def vec_error() -> str | None:
@@ -227,6 +286,9 @@ def close() -> None:
 def transaction() -> Iterator[sqlite3.Connection]:
     with _lock:
         conn = get_conn()
+        started = not conn.in_transaction
+        if started:
+            conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
             conn.commit()
