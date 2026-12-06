@@ -21,7 +21,7 @@ import { useBookStore } from '../../store/useBookStore'
 import { useIssueStore } from '../../store/useIssueStore'
 import { useJumpStore } from '../../store/useJumpStore'
 import type { Issue } from '../../types/api'
-import { countWords } from '../../utils/format'
+import { countWords, formatClock } from '../../utils/format'
 import { IssueCard } from './IssueCard'
 
 /** 停止输入 2 秒后自动保存 */
@@ -62,6 +62,9 @@ export function EditorPane() {
   const chapterTitle = useBookStore((state) => state.chapter?.title ?? '')
   const issues = useIssueStore((state) => (chapterId ? state.issuesByChapter[chapterId] : undefined))
   const request = useJumpStore((state) => state.request)
+  const conflict = useBookStore((state) => state.conflict)
+  /** 只处理当前章节的冲突，切到别的章节时不受影响 */
+  const activeConflict = conflict && conflict.chapterId === chapterId ? conflict : null
 
   const scrollRef = useRef<HTMLDivElement>(null)
   /** 编辑器当前装载的章节 id，用于把输入内容绑定到正确的章节 */
@@ -77,8 +80,12 @@ export function EditorPane() {
     if (!chapterId) return
     const content = docToPlainText(instance.state.doc)
     useBookStore.getState().setWordCount(countWords(content))
-
     pendingRef.current = { chapterId, content }
+
+    // 冲突未处理时暂停自动保存，避免反复写服务器
+    const { conflict } = useBookStore.getState()
+    if (conflict && conflict.chapterId === chapterId) return
+
     if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current)
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null
@@ -201,6 +208,26 @@ export function EditorPane() {
     useIssueStore.getState().focusIssue(issueId)
   }
 
+  /** 冲突处理①：放弃本地内容，载入服务器最新版本 */
+  const handleReloadConflict = async () => {
+    if (!chapterId || !editor) return
+    await useBookStore.getState().reloadChapter(chapterId)
+    const latest = useBookStore.getState().chapter
+    pendingRef.current = null
+    editor.commands.setContent(plainTextToDoc(latest?.content ?? ''), { emitUpdate: false })
+    loadedChapterIdRef.current = chapterId
+    setHovered(null)
+    scrollRef.current?.scrollTo({ top: 0 })
+  }
+
+  /** 冲突处理②：保留本地内容，强制覆盖服务器版本 */
+  const handleForceSaveConflict = async () => {
+    if (!chapterId || !editor) return
+    const content = docToPlainText(editor.state.doc)
+    pendingRef.current = null
+    await useBookStore.getState().forceSave(chapterId, content)
+  }
+
   return (
     <div
       ref={scrollRef}
@@ -209,6 +236,37 @@ export function EditorPane() {
       onMouseLeave={() => setHovered(null)}
       onClick={handleClick}
     >
+      {/* 冲突提示放在正文上方，不用弹窗，不抢焦点 */}
+      {activeConflict ? (
+        <div
+          role="status"
+          className="sticky top-0 z-10 border-b border-border bg-panel/95 backdrop-blur-sm"
+        >
+          <div className="mx-auto flex w-full max-w-[720px] items-center gap-3 py-2 text-[12px]">
+            <span className="text-warning">
+              服务器上有更新版本，本地内容尚未保存
+              {activeConflict.currentUpdatedAt ? `（${formatClock(activeConflict.currentUpdatedAt)}）` : ''}
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleReloadConflict()}
+                className="rounded border border-border px-2 py-0.5 text-muted hover:bg-hover hover:text-ink"
+              >
+                重新加载
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleForceSaveConflict()}
+                className="rounded border border-border px-2 py-0.5 text-ink hover:bg-hover"
+              >
+                覆盖保存
+              </button>
+            </span>
+          </div>
+        </div>
+      ) : null}
+
       <div className="mx-auto w-full max-w-[720px] pt-14 pb-40">
         <h1 className="mb-10 font-serif text-[24px] leading-snug text-ink">{chapterTitle}</h1>
         <EditorContent editor={editor} />

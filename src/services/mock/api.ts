@@ -2,6 +2,7 @@
  * mock 实现：与真实后端同接口（MoJianApi），数据保存在内存里。
  * 分析任务会模拟 pending → running → done 的过程，并把 issue 重新锚定到当前正文。
  */
+import { ChapterConflictError } from '../errors'
 import type {
   AnalyzeJob,
   Book,
@@ -345,14 +346,22 @@ export const mockApi: MoJianApi = {
     return clone(requireChapter(chapterId))
   },
 
-  async saveChapterContent(chapterId: string, content: string): Promise<SaveContentResult> {
+  async saveChapterContent(
+    chapterId: string,
+    content: string,
+    baseUpdatedAt?: string | null,
+  ): Promise<SaveContentResult> {
     await delay(260)
     const chapter = requireChapter(chapterId)
+    // 模拟乐观锁：传了 base 且与当前版本不一致即冲突
+    if (baseUpdatedAt && chapter.updated_at && baseUpdatedAt !== chapter.updated_at) {
+      throw new ChapterConflictError('章节已被其他窗口修改', chapter.updated_at)
+    }
     const savedAt = new Date().toISOString()
     chapter.content = content
     chapter.word_count = countWords(content)
     chapter.updated_at = savedAt
-    return { word_count: chapter.word_count, saved_at: savedAt }
+    return { word_count: chapter.word_count, saved_at: savedAt, updated_at: savedAt }
   },
 
   async analyzeChapter(chapterId: string): Promise<AnalyzeJob> {

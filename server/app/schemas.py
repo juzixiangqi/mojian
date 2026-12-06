@@ -19,6 +19,7 @@ class ChapterCreate(BaseModel):
 
 class ChapterContentUpdate(BaseModel):
     content: str = ""
+    base_updated_at: str | None = None
 
 
 class CharacterPatch(BaseModel):

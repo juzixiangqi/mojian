@@ -40,6 +40,8 @@ export interface CreateChapterInput {
 export interface SaveContentResult {
   word_count: number
   saved_at: string
+  /** 本次保存产生的版本时间戳，作为下一次保存的 base_updated_at */
+  updated_at?: string
 }
 
 /** POST /chapters/{id}/analyze 的响应 */

@@ -251,3 +251,10 @@ def execute(sql: str, params: tuple[Any, ...] = ()) -> int:
     with transaction() as conn:
         cursor = conn.execute(sql, params)
         return int(cursor.lastrowid or 0)
+
+
+def execute_rowcount(sql: str, params: tuple[Any, ...] = ()) -> int:
+    """执行写语句并返回受影响行数，用于乐观锁的原子更新。"""
+    with transaction() as conn:
+        cursor = conn.execute(sql, params)
+        return int(cursor.rowcount)

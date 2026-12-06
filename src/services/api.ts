@@ -39,7 +39,11 @@ export interface MoJianApi {
   listChapters(bookId: string): Promise<ChapterSummary[]>
   createChapter(bookId: string, input: CreateChapterInput): Promise<ChapterSummary>
   getChapter(chapterId: string): Promise<Chapter>
-  saveChapterContent(chapterId: string, content: string): Promise<SaveContentResult>
+  /**
+   * 保存正文。传 baseUpdatedAt 走乐观锁，版本不一致时抛 ChapterConflictError；
+   * 不传（或传 null）表示强制覆盖。
+   */
+  saveChapterContent(chapterId: string, content: string, baseUpdatedAt?: string | null): Promise<SaveContentResult>
 
   // 分析任务与审阅
   analyzeChapter(chapterId: string): Promise<AnalyzeJob>

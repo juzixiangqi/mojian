@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 
 from .. import db
 from ..plugins.registry import CONTENT_SAVED, plugin_registry
@@ -12,7 +13,7 @@ from ..services.embeddings import EmbeddingError
 from ..services.indexer import reindex_chapter
 from ..services.vectors import VectorError
 from ..text import count_words
-from ..utils import now_iso
+from ..utils import now_iso, now_iso_after
 
 router = APIRouter(tags=["content"])
 
@@ -88,15 +89,28 @@ def get_chapter(chapter_id: int) -> dict:
 
 
 @router.put("/chapters/{chapter_id}/content")
-async def save_chapter_content(chapter_id: int, payload: ChapterContentUpdate) -> dict:
+async def save_chapter_content(chapter_id: int, payload: ChapterContentUpdate):
     chapter = get_chapter_or_404(chapter_id)
     content = payload.content or ""
-    timestamp = now_iso()
+    current_version = chapter["updated_at"]
+    if payload.base_updated_at is not None and payload.base_updated_at != current_version:
+        return _version_conflict(chapter_id, current_version)
+    timestamp = now_iso_after(current_version)
     word_count = count_words(content)
-    db.execute(
-        "UPDATE chapters SET content = ?, word_count = ?, updated_at = ? WHERE id = ?",
-        (content, word_count, timestamp, chapter_id),
-    )
+    if payload.base_updated_at is None:
+        updated = db.execute_rowcount(
+            "UPDATE chapters SET content = ?, word_count = ?, updated_at = ? WHERE id = ?",
+            (content, word_count, timestamp, chapter_id),
+        )
+    else:
+        # 条件更新保证“检查版本 + 写入”原子完成，避免并发请求同时通过校验。
+        updated = db.execute_rowcount(
+            """UPDATE chapters SET content = ?, word_count = ?, updated_at = ?
+               WHERE id = ? AND updated_at = ?""",
+            (content, word_count, timestamp, chapter_id, payload.base_updated_at),
+        )
+    if updated == 0:
+        return _version_conflict(chapter_id, current_version)
     db.execute("UPDATE books SET updated_at = ? WHERE id = ?", (timestamp, chapter["book_id"]))
     event = ContentSavedEvent(
         chapter_id=chapter_id,
@@ -110,7 +124,20 @@ async def save_chapter_content(chapter_id: int, payload: ChapterContentUpdate) -
         raise HTTPException(
             status_code=502, detail=f"正文已保存，但向量索引失败：{exc}"
         ) from exc
-    return {"word_count": word_count, "saved_at": timestamp}
+    return {"word_count": word_count, "saved_at": timestamp, "updated_at": timestamp}
+
+
+def _version_conflict(chapter_id: int, fallback: str | None) -> JSONResponse:
+    latest = db.query_one("SELECT updated_at FROM chapters WHERE id = ?", (chapter_id,))
+    if latest is None:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "章节内容已被其他保存更新，请刷新后重试",
+            "current_updated_at": latest["updated_at"] or fallback,
+        },
+    )
 
 
 async def _core_content_saved(event: ContentSavedEvent) -> None:

@@ -26,6 +26,7 @@ export function StatusBar() {
 
   const saveText = (() => {
     if (saveStatus === 'saving') return '保存中…'
+    if (saveStatus === 'conflict') return '保存冲突：服务器有更新版本'
     if (saveStatus === 'error') return `保存失败：${saveError ?? '未知错误'}`
     if (saveStatus === 'saved') return `已保存 ${formatClock(savedAt)}`
     return '已保存'
@@ -38,7 +39,9 @@ export function StatusBar() {
     <footer className="flex h-[28px] shrink-0 items-center justify-between border-t border-border bg-panel px-3 text-[12px] text-muted">
       <div className="flex min-w-0 items-center gap-4">
         <span className="font-mono">{wordCount} 字</span>
-        <span className={saveStatus === 'error' ? 'text-error' : undefined}>{saveText}</span>
+        <span className={saveStatus === 'error' ? 'text-error' : saveStatus === 'conflict' ? 'text-warning' : undefined}>
+          {saveText}
+        </span>
 
         {analyzing ? <span>分析中…</span> : null}
 

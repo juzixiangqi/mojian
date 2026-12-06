@@ -30,6 +30,7 @@ import type {
   TimelineEvent,
 } from '../types/api'
 import type { MoJianApi } from './api'
+import { ChapterConflictError } from './errors'
 import {
   mapBook,
   mapChapter,
@@ -89,10 +90,6 @@ function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
 }
 
-function put<T>(path: string, body: unknown): Promise<T> {
-  return request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
-}
-
 function patch<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
 }
@@ -116,8 +113,27 @@ export const httpApi: MoJianApi = {
     mapChapterSummary(await post<BackendChapter>(`/books/${bookId}/chapters`, input)),
   getChapter: async (chapterId: string): Promise<Chapter> =>
     mapChapter(await request<BackendChapter>(`/chapters/${chapterId}`)),
-  saveChapterContent: (chapterId: string, content: string) =>
-    put<SaveContentResult>(`/chapters/${chapterId}/content`, { content }),
+  saveChapterContent: async (chapterId: string, content: string, baseUpdatedAt?: string | null) => {
+    const body: { content: string; base_updated_at?: string } = { content }
+    if (baseUpdatedAt) body.base_updated_at = baseUpdatedAt
+
+    const response = await fetch(`${base}/chapters/${chapterId}/content`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+    // 409 表示版本冲突：带上服务器当前版本，交给上层提示，不当作普通错误
+    if (response.status === 409) {
+      const data = (await response.json().catch(() => ({}))) as {
+        detail?: string
+        current_updated_at?: string | null
+      }
+      throw new ChapterConflictError(data.detail ?? '章节已被其他窗口修改', data.current_updated_at ?? null)
+    }
+    if (!response.ok) throw new Error(await toErrorMessage(response))
+    return (await response.json()) as SaveContentResult
+  },
 
   analyzeChapter: async (chapterId: string): Promise<AnalyzeJob> => {
     const raw = await post<{ job_id: number }>(`/chapters/${chapterId}/analyze`)
