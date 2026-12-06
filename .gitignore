@@ -8,3 +8,4 @@ dist-ssr
 .vite
 __pycache__/
 *.pyc
+.trae-html-share-packages/
