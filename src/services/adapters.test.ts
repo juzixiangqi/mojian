@@ -8,6 +8,8 @@ import {
   mapFact,
   mapForeshadowing,
   mapIssue,
+  mapImportPreview,
+  mapImportResult,
   mapJob,
   mapQuery,
   mapRelation,
@@ -413,5 +415,54 @@ describe('章节快照映射', () => {
     expect(mapped.resources).toEqual([])
     expect(mapped.foreshadowings).toEqual([])
     expect(mapped.issues).toEqual({ total: 0, by_type: {}, by_severity: {} })
+  })
+})
+
+describe('TXT 导入映射', () => {
+  it('预览保留编码/回退标记/字数与章节列表', () => {
+    const mapped = mapImportPreview({
+      encoding: 'gb18030',
+      encoding_fallback: true,
+      total_chars: 1200,
+      suggested_title: '潮汐表',
+      chapters: [{ index: 1, title: '第一章', char_count: 600, preview: '潮水退去' }],
+      warnings: ['编码识别置信度偏低'],
+    })
+    expect(mapped).toEqual({
+      encoding: 'gb18030',
+      encoding_fallback: true,
+      total_chars: 1200,
+      suggested_title: '潮汐表',
+      chapters: [{ index: 1, title: '第一章', char_count: 600, preview: '潮水退去' }],
+      warnings: ['编码识别置信度偏低'],
+    })
+  })
+
+  it('预览缺字段时兜底为空数组/零值', () => {
+    const mapped = mapImportPreview({
+      encoding: '',
+      encoding_fallback: false,
+      total_chars: 0,
+      suggested_title: '',
+      chapters: [],
+      warnings: [],
+    })
+    expect(mapped.chapters).toEqual([])
+    expect(mapped.warnings).toEqual([])
+    expect(mapped.total_chars).toBe(0)
+  })
+
+  it('导入结果 book_id 转字符串，index_status 原样透传', () => {
+    const mapped = mapImportResult({
+      book_id: 21,
+      chapters_created: 4,
+      total_chars: 3200,
+      index_status: 'fts_only',
+      warnings: ['向量索引待补齐'],
+    })
+    expect(mapped.book_id).toBe('21')
+    expect(mapped.chapters_created).toBe(4)
+    expect(mapped.index_status).toBe('fts_only')
+    expect(mapped.warnings).toEqual(['向量索引待补齐'])
   })
 })

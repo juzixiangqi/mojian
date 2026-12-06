@@ -1,7 +1,8 @@
 /** 左栏：书名、章节树、底部「新建章节」 */
 import { useEffect, useRef, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Upload } from 'lucide-react'
 import { useBookStore } from '../../store/useBookStore'
+import { ImportTxtDialog } from './ImportTxtDialog'
 
 export function LeftSidebar() {
   const book = useBookStore((state) => state.book)
@@ -12,6 +13,7 @@ export function LeftSidebar() {
 
   const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
+  const [importOpen, setImportOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -27,13 +29,22 @@ export function LeftSidebar() {
   }
 
   return (
-    <aside className="flex h-full w-[240px] shrink-0 flex-col border-r border-border bg-panel">
-      <div className="px-5 pt-6 pb-4">
-        <p className="text-[11px] tracking-[0.24em] text-muted">墨鉴</p>
-        <h1 className="mt-1 truncate font-serif text-[18px] text-ink" title={book?.title}>
-          {book?.title}
-        </h1>
-      </div>
+    <>
+      <aside className="flex h-full w-[240px] shrink-0 flex-col border-r border-border bg-panel">
+        <div className="px-5 pt-6 pb-4">
+          <p className="text-[11px] tracking-[0.24em] text-muted">墨鉴</p>
+          <h1 className="mt-1 truncate font-serif text-[18px] text-ink" title={book?.title}>
+            {book?.title}
+          </h1>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="mt-3 flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-ink"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            导入 TXT
+          </button>
+        </div>
 
       <nav aria-label="章节" className="min-h-0 flex-1 overflow-y-auto px-2">
         <ul className="space-y-0.5">
@@ -89,5 +100,7 @@ export function LeftSidebar() {
         )}
       </div>
     </aside>
+    <ImportTxtDialog open={importOpen} onClose={() => setImportOpen(false)} />
+    </>
   )
 }

@@ -21,6 +21,8 @@ import type {
   ForeshadowingInput,
   ForeshadowingPatch,
   ForeshadowStatus,
+  ImportPreview,
+  ImportResult,
   Issue,
   IssueStatus,
   Job,
@@ -89,6 +91,14 @@ export interface MoJianApi {
   /** 分析前没有快照时后端返回 404，这里转成 null，交给调用方走 /state 兜底 */
   getChapterSnapshot(chapterId: string): Promise<ChapterSnapshot | null>
   getBookState(bookId: string, atChapter: number): Promise<ChapterSnapshot>
+
+  // TXT 导入
+  /** 上传文件做识别与拆章预览；encoding 可用来自动识别失败后手动指定 */
+  previewImport(file: File, options?: { encoding?: string }): Promise<ImportPreview>
+  importBook(
+    file: File,
+    input: { title?: string; split: 'auto' | 'single'; encoding?: string },
+  ): Promise<ImportResult>
 }
 
 const apiBase = import.meta.env.VITE_API_BASE as string | undefined

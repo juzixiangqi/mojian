@@ -22,6 +22,8 @@ import type {
   ForeshadowingInput,
   ForeshadowingPatch,
   ForeshadowStatus,
+  ImportPreview,
+  ImportResult,
   Issue,
   IssueStatus,
   Job,
@@ -43,6 +45,8 @@ import {
   mapCharacterSummary,
   mapFact,
   mapForeshadowing,
+  mapImportPreview,
+  mapImportResult,
   mapIssue,
   mapJob,
   mapQuery,
@@ -57,6 +61,8 @@ import {
   type BackendCharacter,
   type BackendFact,
   type BackendForeshadow,
+  type BackendImportPreview,
+  type BackendImportResult,
   type BackendIssue,
   type BackendJob,
   type BackendQuery,
@@ -227,4 +233,29 @@ export const httpApi: MoJianApi = {
     mapSnapshot(
       await request<BackendSnapshot>(`/books/${bookId}/state${query({ at_chapter: atChapter })}`),
     ),
+
+  previewImport: async (file: File, options?: { encoding?: string }): Promise<ImportPreview> => {
+    const form = new FormData()
+    form.append('file', file)
+    if (options?.encoding) form.append('encoding', options.encoding)
+    // multipart 的 Content-Type（含 boundary）交给浏览器生成，不手动设置
+    const response = await fetch(`${base}/import/preview`, { method: 'POST', body: form })
+    if (!response.ok) throw new Error(await toErrorMessage(response))
+    return mapImportPreview((await response.json()) as BackendImportPreview)
+  },
+  importBook: async (
+    file: File,
+    input: { title?: string; split: 'auto' | 'single'; encoding?: string },
+  ): Promise<ImportResult> => {
+    const form = new FormData()
+    form.append('file', file)
+    // 书名留空时交给后端的 suggested_title
+    const title = input.title?.trim()
+    if (title) form.append('title', title)
+    form.append('split', input.split)
+    if (input.encoding) form.append('encoding', input.encoding)
+    const response = await fetch(`${base}/import`, { method: 'POST', body: form })
+    if (!response.ok) throw new Error(await toErrorMessage(response))
+    return mapImportResult((await response.json()) as BackendImportResult)
+  },
 }

@@ -480,6 +480,68 @@ function applyAnalysis(chapterId: string): void {
   state.issues[chapterId] = next
 }
 
+/** 章节标题行：第X章 / 第X节 / 第X回，可带副标题 */
+const IMPORT_HEADING = /^\s*第[〇零一二三四五六七八九十百千万亿两0-9]+[章节回](?:[\s:：.·、-]+[^\n]{0,40})?\s*$/
+
+function suggestedTitleFromName(name: string): string {
+  return name.replace(/\.[^.]+$/, '').trim() || '未命名书稿'
+}
+
+async function decodeImportFile(
+  file: File,
+  encoding?: string,
+): Promise<{ text: string; encoding: string; fallback: boolean; warnings: string[] }> {
+  const buffer = await file.arrayBuffer()
+  const decode = (label: string) => new TextDecoder(label, { fatal: true }).decode(buffer)
+  if (encoding) {
+    try {
+      return { text: decode(encoding), encoding, fallback: false, warnings: [] }
+    } catch {
+      throw new Error(`文件无法按 ${encoding} 解码，请换一种编码`)
+    }
+  }
+  try {
+    return { text: decode('utf-8'), encoding: 'utf-8', fallback: false, warnings: [] }
+  } catch {
+    try {
+      return {
+        text: decode('gb18030'),
+        encoding: 'gb18030',
+        fallback: true,
+        warnings: ['编码识别置信度偏低，已按 GB18030 回退'],
+      }
+    } catch {
+      throw new Error('无法识别文件编码，请另存为 UTF-8 或 GB18030 后重试')
+    }
+  }
+}
+
+/** 把文本拆成章节；auto 找不到标题行时整篇算一章 */
+function splitImportText(
+  text: string,
+  mode: 'auto' | 'single',
+): { title: string; content: string }[] {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  if (mode === 'single') {
+    return [{ title: '全文', content: text.trim() }]
+  }
+
+  const chapters: { title: string; content: string }[] = []
+  let current: { title: string; content: string[] } | null = null
+  for (const line of lines) {
+    if (IMPORT_HEADING.test(line)) {
+      if (current) chapters.push({ title: current.title, content: current.content.join('\n').trim() })
+      current = { title: line.trim(), content: [] }
+    } else if (current) {
+      current.content.push(line)
+    }
+  }
+  if (current) chapters.push({ title: current.title, content: current.content.join('\n').trim() })
+
+  if (chapters.length === 0) return [{ title: '全文', content: text.trim() }]
+  return chapters
+}
+
 export const mockApi: MoJianApi = {
   async listBooks() {
     await delay(120)
@@ -804,5 +866,61 @@ export const mockApi: MoJianApi = {
     const chapter = sortedChapters(bookId).find((item) => item.sort_order === atChapter)
     if (!chapter) throw new Error('该章节不存在')
     return buildMockSnapshot(bookId, chapter, 'computed')
+  },
+
+  async previewImport(file: File, options?: { encoding?: string }) {
+    await delay(200)
+    const decoded = await decodeImportFile(file, options?.encoding)
+    const title = suggestedTitleFromName(file.name)
+    const chapters = splitImportText(decoded.text, 'auto')
+    return {
+      encoding: decoded.encoding,
+      encoding_fallback: decoded.fallback,
+      total_chars: decoded.text.length,
+      suggested_title: title,
+      chapters: chapters.map((chapter, index) => ({
+        index: index + 1,
+        title: chapter.title,
+        char_count: chapter.content.length,
+        preview: chapter.content.replace(/\s+/g, ' ').slice(0, 80),
+      })),
+      warnings: decoded.warnings,
+    }
+  },
+
+  async importBook(file: File, input: { title?: string; split: 'auto' | 'single'; encoding?: string }) {
+    await delay(240)
+    const decoded = await decodeImportFile(file, input.encoding)
+    const baseTitle = input.title?.trim() || suggestedTitleFromName(file.name)
+    const uniqueTitle = state.books.some((book) => book.title === baseTitle) ? `${baseTitle}（导入）` : baseTitle
+    const now = new Date().toISOString()
+    const book: Book = { id: createId('book'), title: uniqueTitle, created_at: now, updated_at: now }
+    state.books.push(book)
+
+    const chapters = splitImportText(decoded.text, input.split)
+    chapters.forEach((chapter, index) => {
+      const id = createId('ch')
+      state.chapters[id] = {
+        id,
+        book_id: book.id,
+        title: chapter.title.slice(0, 120),
+        sort_order: index + 1,
+        content: chapter.content,
+        word_count: countWords(chapter.content),
+        updated_at: now,
+      }
+      state.issues[id] = []
+    })
+
+    return {
+      book_id: book.id,
+      chapters_created: chapters.length,
+      total_chars: decoded.text.length,
+      index_status: 'fts_only',
+      warnings: [
+        ...decoded.warnings,
+        '向量索引待首次保存或重新分析补齐（index_status=fts_only）',
+      ],
+    }
   },
 }

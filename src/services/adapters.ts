@@ -30,6 +30,8 @@ import type {
   ResourceBalance,
   Setting,
   TimelineEvent,
+  ImportPreview,
+  ImportResult,
 } from '../types/api'
 
 /** 后端 id 是整数，前端类型统一用字符串 */
@@ -228,6 +230,30 @@ export interface BackendSnapshot {
   foreshadowings: BackendSnapshotForeshadow[]
   issues: { total: number; by_type: Record<string, number>; by_severity: Record<string, number> }
   source?: string
+}
+
+export interface BackendImportChapter {
+  index: number
+  title: string
+  char_count: number
+  preview: string
+}
+
+export interface BackendImportPreview {
+  encoding: string
+  encoding_fallback: boolean
+  total_chars: number
+  suggested_title: string
+  chapters: BackendImportChapter[]
+  warnings: string[]
+}
+
+export interface BackendImportResult {
+  book_id: number
+  chapters_created: number
+  total_chars: number
+  index_status: string
+  warnings: string[]
 }
 
 /** 后端 severity 为 error | warning | info，前端按 高/中/低 展示 */
@@ -458,8 +484,7 @@ export function mapResource(raw: BackendResource): ResourceBalance {
 }
 
 /** 章节状态：快照与即时计算形状一致，靠 source 区分来源 */
-export function mapSnapshot(raw: BackendSnapshot): ChapterSnapshot {
-  return {
+export function mapSnapshot(raw: BackendSnapshot): ChapterSnapshot {  return {
     source: raw.source === 'computed' ? 'computed' : 'snapshot',
     book_id: asId(raw.book_id),
     chapter_id: asId(raw.chapter_id),
@@ -495,5 +520,33 @@ export function mapSnapshot(raw: BackendSnapshot): ChapterSnapshot {
       by_type: raw.issues?.by_type ?? {},
       by_severity: raw.issues?.by_severity ?? {},
     },
+  }
+}
+
+/** TXT 导入预览：章节序号与字数原样保留，缺省数组兜底 */
+export function mapImportPreview(raw: BackendImportPreview): ImportPreview {
+  return {
+    encoding: raw.encoding ?? '',
+    encoding_fallback: Boolean(raw.encoding_fallback),
+    total_chars: raw.total_chars ?? 0,
+    suggested_title: raw.suggested_title ?? '',
+    chapters: (raw.chapters ?? []).map((chapter) => ({
+      index: chapter.index,
+      title: chapter.title ?? '',
+      char_count: chapter.char_count ?? 0,
+      preview: chapter.preview ?? '',
+    })),
+    warnings: raw.warnings ?? [],
+  }
+}
+
+/** 导入结果：book_id 从数字转字符串，index_status 原样透传 */
+export function mapImportResult(raw: BackendImportResult): ImportResult {
+  return {
+    book_id: asId(raw.book_id),
+    chapters_created: raw.chapters_created ?? 0,
+    total_chars: raw.total_chars ?? 0,
+    index_status: raw.index_status ?? '',
+    warnings: raw.warnings ?? [],
   }
 }

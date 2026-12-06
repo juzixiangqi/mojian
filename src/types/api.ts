@@ -339,3 +339,32 @@ export interface ChapterSnapshot {
   foreshadowings: SnapshotForeshadowing[]
   issues: SnapshotIssueStats
 }
+
+/** TXT 导入预览里的章节 */
+export interface ImportChapter {
+  index: number
+  title: string
+  char_count: number
+  preview: string
+}
+
+/** POST /import/preview */
+export interface ImportPreview {
+  encoding: string
+  /** 自动识别置信度低、按 GB18030 回退时为 true */
+  encoding_fallback: boolean
+  total_chars: number
+  suggested_title: string
+  chapters: ImportChapter[]
+  warnings: string[]
+}
+
+/** POST /import */
+export interface ImportResult {
+  book_id: string
+  chapters_created: number
+  total_chars: number
+  /** 目前恒为 fts_only：FTS 可用，向量索引待首次保存或重新分析补齐，不是失败 */
+  index_status: string
+  warnings: string[]
+}

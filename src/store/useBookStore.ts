@@ -45,6 +45,8 @@ interface BookState {
   /** 状态栏字数：编辑时实时更新，保存后与后端返回对齐 */
   wordCount: number
   init: () => Promise<void>
+  /** 刷新书籍列表并打开指定书（TXT 导入完成后用），失败只写 error */
+  refreshBooks: (preferredBookId?: string) => Promise<void>
   createBook: (title: string) => Promise<void>
   selectChapter: (chapterId: string) => Promise<void>
   createChapter: (title: string) => Promise<void>
@@ -209,6 +211,27 @@ export const useBookStore = create<BookState>((set, get) => {
         if (chapters[0]) await get().selectChapter(chapters[0].id)
       } catch (error) {
         set({ loading: false, error: toMessage(error) })
+      }
+    },
+
+    refreshBooks: async (preferredBookId) => {
+      try {
+        const books = await api.listBooks()
+        const book =
+          (preferredBookId ? books.find((item) => item.id === preferredBookId) : undefined) ??
+          books.find((item) => item.id === get().book?.id) ??
+          books[0] ??
+          null
+        if (!book) {
+          set({ books, book: null, chapters: [], chapter: null, wordCount: 0 })
+          return
+        }
+        const chapters = [...(await api.listChapters(book.id))].sort((a, b) => a.sort_order - b.sort_order)
+        // 先清掉当前章，避免 selectChapter 判定为同一章而跳过加载
+        set({ books, book, chapters, chapter: null, wordCount: 0 })
+        if (chapters[0]) await get().selectChapter(chapters[0].id)
+      } catch (error) {
+        set({ error: toMessage(error) })
       }
     },
 
