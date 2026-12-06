@@ -59,9 +59,13 @@ interface MockState {
 }
 
 interface MockJob {
-  chapterId: string
+  kind: 'single' | 'batch'
+  chapterId?: string
+  chapterIds?: string[]
   createdAt: number
   applied: boolean
+  cancelRequested?: boolean
+  appliedCount?: number
 }
 
 const JOB_PENDING_MS = 400
@@ -274,6 +278,12 @@ function createInitialState(): MockState {
 
 const state = createInitialState()
 const jobs = new Map<string, MockJob>()
+/** 已分析章节的“分析时间”，批量完成后补写；导入的新章节默认未分析 */
+const analyzedAt = new Map<string, string>()
+for (const chapterId of Object.keys(state.issues)) {
+  const chapter = state.chapters[chapterId]
+  if (chapter) analyzedAt.set(chapterId, chapter.updated_at)
+}
 
 function requireChapter(chapterId: string): Chapter {
   const chapter = state.chapters[chapterId]
@@ -542,6 +552,55 @@ function splitImportText(
   return chapters
 }
 
+/** 批量模拟：每章约 1.4 秒，取消只在章节之间生效 */
+const BATCH_CHAPTER_MS = 1400
+
+function batchJobView(job: MockJob): Job {
+  const chapterIds = job.chapterIds ?? []
+  const total = chapterIds.length
+  const elapsed = Date.now() - job.createdAt
+  const completed = Math.min(total, Math.max(0, Math.floor(elapsed / BATCH_CHAPTER_MS)))
+  const finished = completed >= total
+  const canceled = Boolean(job.cancelRequested) && !finished
+
+  // 已完成的章节落地分析结果，每章只应用一次
+  const appliedCount = job.appliedCount ?? 0
+  for (let index = appliedCount; index < completed; index += 1) {
+    const chapterId = chapterIds[index]
+    if (chapterId && state.chapters[chapterId]) {
+      applyAnalysis(chapterId)
+      analyzedAt.set(chapterId, new Date().toISOString())
+    }
+  }
+  job.appliedCount = Math.max(appliedCount, completed)
+
+  const issuesFound = chapterIds
+    .slice(0, completed)
+    .reduce((sum, chapterId) => sum + (state.issues[chapterId]?.length ?? 0), 0)
+  const currentChapter = completed < total ? state.chapters[chapterIds[completed]] : undefined
+  const progress = {
+    total,
+    completed,
+    failed: 0,
+    current_chapter_id: currentChapter?.id ?? null,
+    current_chapter_title: currentChapter?.title ?? null,
+    issues_found: issuesFound,
+  }
+  const result = {
+    total,
+    completed,
+    failed: 0,
+    issues_found: issuesFound,
+    failures: [],
+    elapsed_seconds: Math.round(elapsed / 100) / 10,
+  }
+
+  if (finished) return { status: 'done', progress, result }
+  if (canceled) return { status: 'canceled', progress, message: '已取消，已完成部分保留', result }
+  const pending = completed === 0 && elapsed < JOB_PENDING_MS
+  return { status: pending ? 'pending' : 'running', progress, message: '正在逐章分析' }
+}
+
 export const mockApi: MoJianApi = {
   async listBooks() {
     await delay(120)
@@ -605,7 +664,7 @@ export const mockApi: MoJianApi = {
     await delay(150)
     requireChapter(chapterId)
     const jobId = createId('job')
-    jobs.set(jobId, { chapterId, createdAt: Date.now(), applied: false })
+    jobs.set(jobId, { kind: 'single', chapterId, createdAt: Date.now(), applied: false })
     return { job_id: jobId }
   },
 
@@ -613,17 +672,81 @@ export const mockApi: MoJianApi = {
     await delay(80)
     const job = jobs.get(jobId)
     if (!job) throw new Error(`任务不存在：${jobId}`)
+    if (job.kind === 'batch') return batchJobView(job)
+    const chapter = job.chapterId ? state.chapters[job.chapterId] : undefined
+    const progress = (completed: number) => ({
+      total: 1,
+      completed,
+      failed: 0,
+      current_chapter_id: job.chapterId ?? null,
+      current_chapter_title: chapter?.title ?? null,
+      issues_found: 0,
+    })
     const elapsed = Date.now() - job.createdAt
-    if (elapsed < JOB_PENDING_MS) return { status: 'pending', progress: 0 }
+    if (elapsed < JOB_PENDING_MS) return { status: 'pending', progress: progress(0) }
     if (elapsed < JOB_TOTAL_MS) {
-      const progress = Math.min(95, Math.round(20 + (elapsed - JOB_PENDING_MS) / 22))
-      return { status: 'running', progress, message: '正在比对人物事实与时间线' }
+      return { status: 'running', progress: progress(0), message: '正在比对人物事实与时间线' }
     }
-    if (!job.applied) {
+    if (!job.applied && job.chapterId) {
       applyAnalysis(job.chapterId)
+      analyzedAt.set(job.chapterId, new Date().toISOString())
       job.applied = true
     }
-    return { status: 'done', progress: 100 }
+    return { status: 'done', progress: progress(1) }
+  },
+
+  async getAnalysisCandidates(bookId: string) {
+    await delay(140)
+    const chapters = sortedChapters(bookId).map((chapter) => {
+      const analyzed = analyzedAt.get(chapter.id) ?? null
+      return {
+        id: chapter.id,
+        title: chapter.title,
+        sort_order: chapter.sort_order,
+        word_count: chapter.word_count,
+        analyzed_at: analyzed,
+        content_changed: analyzed === null,
+      }
+    })
+    return {
+      total: chapters.length,
+      candidates: chapters.filter((chapter) => chapter.content_changed).length,
+      chapters,
+    }
+  },
+
+  async startBatchAnalysis(bookId: string, input: { chapter_ids?: string[]; include_analyzed?: boolean }) {
+    await delay(160)
+    const rows = sortedChapters(bookId)
+    const selected = (input.chapter_ids ?? rows.map((chapter) => chapter.id)).filter((chapterId) =>
+      Boolean(state.chapters[chapterId]),
+    )
+    const eligible = selected.filter(
+      (chapterId) => input.include_analyzed || !analyzedAt.has(chapterId),
+    )
+    if (eligible.length === 0) throw new Error('没有需要分析的章节')
+    const jobId = createId('job')
+    jobs.set(jobId, {
+      kind: 'batch',
+      chapterIds: eligible,
+      createdAt: Date.now(),
+      applied: false,
+      appliedCount: 0,
+    })
+    return { job_id: jobId, total: eligible.length, skipped: selected.length - eligible.length }
+  },
+
+  async cancelJob(jobId: string) {
+    await delay(120)
+    const job = jobs.get(jobId)
+    if (!job) throw new Error('任务不存在')
+    if (job.kind !== 'batch') throw new Error('该任务不支持取消')
+    const view = batchJobView(job)
+    if (view.status === 'done' || view.status === 'canceled') {
+      throw new Error(`任务已结束（状态：${view.status}），无法取消`)
+    }
+    job.cancelRequested = true
+    return { status: 'canceling' }
   },
 
   async listIssues(chapterId: string) {

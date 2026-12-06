@@ -47,6 +47,8 @@ interface BookState {
   init: () => Promise<void>
   /** 刷新书籍列表并打开指定书（TXT 导入完成后用），失败只写 error */
   refreshBooks: (preferredBookId?: string) => Promise<void>
+  /** 只重拉当前书的章节摘要（批量分析后字数/更新时间可能变化） */
+  refreshChapters: () => Promise<void>
   createBook: (title: string) => Promise<void>
   selectChapter: (chapterId: string) => Promise<void>
   createChapter: (title: string) => Promise<void>
@@ -230,6 +232,17 @@ export const useBookStore = create<BookState>((set, get) => {
         // 先清掉当前章，避免 selectChapter 判定为同一章而跳过加载
         set({ books, book, chapters, chapter: null, wordCount: 0 })
         if (chapters[0]) await get().selectChapter(chapters[0].id)
+      } catch (error) {
+        set({ error: toMessage(error) })
+      }
+    },
+
+    refreshChapters: async () => {
+      const { book } = get()
+      if (!book) return
+      try {
+        const chapters = [...(await api.listChapters(book.id))].sort((a, b) => a.sort_order - b.sort_order)
+        set({ chapters })
       } catch (error) {
         set({ error: toMessage(error) })
       }

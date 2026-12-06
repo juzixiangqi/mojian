@@ -4,8 +4,11 @@
  * 统一在 services/adapters.ts 里转换，本文件只负责路径、方法与解析。
  */
 import type {
+  AnalysisCandidates,
   AnalyzeJob,
+  BatchAnalyzeJob,
   Book,
+  CancelJobResult,
   Chapter,
   ChapterSnapshot,
   ChapterSummary,
@@ -38,6 +41,8 @@ import type {
 import type { MoJianApi } from './api'
 import { ChapterConflictError } from './errors'
 import {
+  mapAnalysisCandidates,
+  mapBatchAnalyzeJob,
   mapBook,
   mapChapter,
   mapChapterSummary,
@@ -56,6 +61,8 @@ import {
   mapSnapshot,
   mapTimeline,
   toForeshadowingBody,
+  type BackendAnalysisCandidates,
+  type BackendBatchAnalyzeJob,
   type BackendBook,
   type BackendChapter,
   type BackendCharacter,
@@ -258,4 +265,22 @@ export const httpApi: MoJianApi = {
     if (!response.ok) throw new Error(await toErrorMessage(response))
     return mapImportResult((await response.json()) as BackendImportResult)
   },
+
+  getAnalysisCandidates: async (bookId: string): Promise<AnalysisCandidates> =>
+    mapAnalysisCandidates(
+      await request<BackendAnalysisCandidates>(`/books/${bookId}/analysis-candidates`),
+    ),
+  startBatchAnalysis: async (
+    bookId: string,
+    input: { chapter_ids?: string[]; include_analyzed?: boolean },
+  ): Promise<BatchAnalyzeJob> =>
+    mapBatchAnalyzeJob(
+      await post<BackendBatchAnalyzeJob>(`/books/${bookId}/analyze-batch`, {
+        // 后端章节 id 是整数，前端契约是字符串
+        chapter_ids: input.chapter_ids?.map((id) => Number(id)),
+        include_analyzed: input.include_analyzed ?? false,
+      }),
+    ),
+  cancelJob: async (jobId: string): Promise<CancelJobResult> =>
+    post<CancelJobResult>(`/jobs/${jobId}/cancel`),
 }

@@ -1,7 +1,8 @@
 /** 左栏：书名、章节树、底部「新建章节」 */
 import { useEffect, useRef, useState } from 'react'
-import { Plus, Upload } from 'lucide-react'
+import { Plus, Stethoscope, Upload } from 'lucide-react'
 import { useBookStore } from '../../store/useBookStore'
+import { BookCheckupDialog } from './BookCheckupDialog'
 import { ImportTxtDialog } from './ImportTxtDialog'
 
 export function LeftSidebar() {
@@ -14,6 +15,7 @@ export function LeftSidebar() {
   const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
   const [importOpen, setImportOpen] = useState(false)
+  const [checkupOpen, setCheckupOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -36,14 +38,25 @@ export function LeftSidebar() {
           <h1 className="mt-1 truncate font-serif text-[18px] text-ink" title={book?.title}>
             {book?.title}
           </h1>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="mt-3 flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-ink"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            导入 TXT
-          </button>
+          <div className="mt-3 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-ink"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              导入 TXT
+            </button>
+            <button
+              type="button"
+              onClick={() => setCheckupOpen(true)}
+              disabled={!book}
+              className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+            >
+              <Stethoscope className="h-3.5 w-3.5" />
+              全书体检
+            </button>
+          </div>
         </div>
 
       <nav aria-label="章节" className="min-h-0 flex-1 overflow-y-auto px-2">
@@ -101,6 +114,7 @@ export function LeftSidebar() {
       </div>
     </aside>
     <ImportTxtDialog open={importOpen} onClose={() => setImportOpen(false)} />
+    <BookCheckupDialog open={checkupOpen} bookId={book?.id ?? null} onClose={() => setCheckupOpen(false)} />
     </>
   )
 }

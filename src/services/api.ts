@@ -3,8 +3,11 @@
  * 未设置 VITE_API_BASE 时使用 mock 实现，设置后走 HTTP 实现（${VITE_API_BASE}/api）。
  */
 import type {
+  AnalysisCandidates,
   AnalyzeJob,
+  BatchAnalyzeJob,
   Book,
+  CancelJobResult,
   Chapter,
   ChapterSnapshot,
   ChapterSummary,
@@ -99,6 +102,15 @@ export interface MoJianApi {
     file: File,
     input: { title?: string; split: 'auto' | 'single'; encoding?: string },
   ): Promise<ImportResult>
+
+  // 全书体检（批量分析）
+  getAnalysisCandidates(bookId: string): Promise<AnalysisCandidates>
+  /** 不传 chapter_ids 表示由后端按内容指纹自动挑候选章节 */
+  startBatchAnalysis(
+    bookId: string,
+    input: { chapter_ids?: string[]; include_analyzed?: boolean },
+  ): Promise<BatchAnalyzeJob>
+  cancelJob(jobId: string): Promise<CancelJobResult>
 }
 
 const apiBase = import.meta.env.VITE_API_BASE as string | undefined

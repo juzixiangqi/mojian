@@ -51,14 +51,42 @@ export interface AnalyzeJob {
   job_id: string
 }
 
-export type JobStatus = 'pending' | 'running' | 'done' | 'error'
+export type JobStatus = 'pending' | 'running' | 'done' | 'error' | 'canceled'
+
+/** 任务进度：单章分析 total=1，批量分析按全书章节计数 */
+export interface JobProgress {
+  total: number
+  completed: number
+  failed: number
+  current_chapter_id: string | null
+  current_chapter_title: string | null
+  issues_found: number
+}
+
+/** 批量分析里单章失败的记录 */
+export interface BatchJobFailure {
+  chapter_id: string
+  title: string
+  error: string
+}
+
+/** 批量任务完成或被取消时保留的已完成部分汇总 */
+export interface BatchJobResult {
+  total: number
+  completed: number
+  failed: number
+  issues_found: number
+  failures: BatchJobFailure[]
+  elapsed_seconds: number
+}
 
 /** GET /jobs/{job_id} */
 export interface Job {
   status: JobStatus
-  /** 0-100 */
-  progress: number
+  progress: JobProgress
   message?: string
+  /** 只有批量任务才有该汇总；单章任务为 null */
+  result?: BatchJobResult | null
 }
 
 export type IssueType =
@@ -367,4 +395,36 @@ export interface ImportResult {
   /** 目前恒为 fts_only：FTS 可用，向量索引待首次保存或重新分析补齐，不是失败 */
   index_status: string
   warnings: string[]
+}
+
+/** GET /books/{id}/analysis-candidates 的章节行 */
+export interface AnalysisCandidateChapter {
+  id: string
+  title: string
+  sort_order: number
+  word_count: number
+  /** 最近一次分析时间；null 表示从未分析 */
+  analyzed_at: string | null
+  /** 从未分析，或正文与最近一次分析时的指纹不一致 */
+  content_changed: boolean
+}
+
+export interface AnalysisCandidates {
+  total: number
+  /** 需要分析的章节数（content_changed） */
+  candidates: number
+  chapters: AnalysisCandidateChapter[]
+}
+
+/** POST /books/{id}/analyze-batch 的 202 响应 */
+export interface BatchAnalyzeJob {
+  job_id: string
+  total: number
+  /** 已有分析结果、本次被跳过的章节数 */
+  skipped: number
+}
+
+/** POST /jobs/{id}/cancel */
+export interface CancelJobResult {
+  status: string
 }

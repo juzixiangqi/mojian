@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { BackendBook, BackendChapter, BackendCharacter, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
+import type { BackendAnalysisCandidates, BackendBatchAnalyzeJob, BackendBook, BackendChapter, BackendCharacter, BackendFact, BackendIssue, BackendJob, BackendQuery, BackendRelation, BackendResource, BackendSetting, BackendSnapshot, BackendTimelineGroup, BackendForeshadow } from './adapters'
 import {
   asId,
+  mapAnalysisCandidates,
+  mapBatchAnalyzeJob,
   mapBook,
   mapChapter,
   mapCharacter,
@@ -137,13 +139,110 @@ describe('issue 映射', () => {
 })
 
 describe('job 映射', () => {
-  it('queued/pending 归为 pending，其余保持', () => {
-    const base: BackendJob = { id: 1, status: 'running', progress: 40 }
+  const base: BackendJob = {
+    id: 1,
+    status: 'running',
+    progress: {
+      total: 3,
+      completed: 1,
+      failed: 0,
+      current_chapter_id: 4,
+      current_chapter_title: '第二章',
+      issues_found: 2,
+    },
+  }
+
+  it('queued/pending 归为 pending，canceled 单独保留', () => {
     expect(mapJob({ ...base, status: 'queued' }).status).toBe('pending')
     expect(mapJob({ ...base, status: 'pending' }).status).toBe('pending')
     expect(mapJob({ ...base, status: 'done' }).status).toBe('done')
     expect(mapJob({ ...base, status: 'error' }).status).toBe('error')
+    expect(mapJob({ ...base, status: 'canceled' }).status).toBe('canceled')
     expect(mapJob({ ...base, status: 'weird' }).status).toBe('pending')
+  })
+
+  it('progress 对象映射：章节 id 转字符串，缺失按 0 / null 兜底', () => {
+    expect(mapJob(base).progress).toEqual({
+      total: 3,
+      completed: 1,
+      failed: 0,
+      current_chapter_id: '4',
+      current_chapter_title: '第二章',
+      issues_found: 2,
+    })
+    expect(mapJob({ ...base, progress: null }).progress).toEqual({
+      total: 0,
+      completed: 0,
+      failed: 0,
+      current_chapter_id: null,
+      current_chapter_title: null,
+      issues_found: 0,
+    })
+  })
+
+  it('批量 result 映射失败章节与耗时', () => {
+    const job = mapJob({
+      ...base,
+      status: 'done',
+      result: {
+        total: 2,
+        completed: 1,
+        failed: 1,
+        issues_found: 3,
+        failures: [{ chapter_id: 4, title: '第二章', error: '模型超时' }],
+        elapsed_seconds: 12.5,
+      },
+    })
+    expect(job.result).toEqual({
+      total: 2,
+      completed: 1,
+      failed: 1,
+      issues_found: 3,
+      failures: [{ chapter_id: '4', title: '第二章', error: '模型超时' }],
+      elapsed_seconds: 12.5,
+    })
+  })
+
+  it('单章任务的结果不按批量汇总解析', () => {
+    const single = mapJob({ ...base, status: 'done', result: { issues_created: 4 } })
+    expect(single.result).toBeNull()
+  })
+})
+
+describe('全书体检映射', () => {
+  it('候选章节 id 转字符串，空分析时间转 null', () => {
+    const raw: BackendAnalysisCandidates = {
+      total: 2,
+      candidates: 1,
+      chapters: [
+        { id: 4, title: '第一章', sort_order: 1, word_count: 300, analyzed_at: null, content_changed: true },
+        { id: 5, title: '第二章', sort_order: 2, word_count: 200, analyzed_at: '2026-01-01T00:00:00Z', content_changed: false },
+      ],
+    }
+    expect(mapAnalysisCandidates(raw)).toEqual({
+      total: 2,
+      candidates: 1,
+      chapters: [
+        { id: '4', title: '第一章', sort_order: 1, word_count: 300, analyzed_at: null, content_changed: true },
+        { id: '5', title: '第二章', sort_order: 2, word_count: 200, analyzed_at: '2026-01-01T00:00:00Z', content_changed: false },
+      ],
+    })
+  })
+
+  it('候选数缺失时按 content_changed 统计', () => {
+    const mapped = mapAnalysisCandidates({
+      total: 2,
+      chapters: [
+        { id: 4, title: 'A', sort_order: 1, word_count: 1, analyzed_at: null, content_changed: true },
+        { id: 5, title: 'B', sort_order: 2, word_count: 1, analyzed_at: '2026-01-01', content_changed: false },
+      ],
+    } as unknown as BackendAnalysisCandidates)
+    expect(mapped.candidates).toBe(1)
+  })
+
+  it('批量任务的 job_id 转字符串', () => {
+    const raw: BackendBatchAnalyzeJob = { job_id: 17, total: 3, skipped: 1 }
+    expect(mapBatchAnalyzeJob(raw)).toEqual({ job_id: '17', total: 3, skipped: 1 })
   })
 })
 

@@ -6,6 +6,9 @@
  * 后端侧的不一致全部收敛在这个文件里。每处映射都在注释里标了对应后端字段。
  */
 import type {
+  AnalysisCandidates,
+  BatchAnalyzeJob,
+  BatchJobResult,
   Book,
   Chapter,
   ChapterSnapshot,
@@ -25,6 +28,7 @@ import type {
   IssueStatus,
   IssueType,
   Job,
+  JobProgress,
   JobStatus,
   QueryResponse,
   ResourceBalance,
@@ -78,8 +82,40 @@ export interface BackendIssue {
 export interface BackendJob {
   id: number
   status: string
-  progress: number
+  /** 后端已把进度改成对象：单章 total=1，批量按章节计数 */
+  progress: {
+    total: number
+    completed: number
+    failed: number
+    current_chapter_id: number | null
+    current_chapter_title: string | null
+    issues_found: number
+  } | null
   message?: string
+  /** 批量任务完成/取消后的汇总；单章任务另有形状 */
+  result?: unknown
+  type?: string
+}
+
+export interface BackendAnalysisCandidateChapter {
+  id: number
+  title: string
+  sort_order: number
+  word_count: number
+  analyzed_at: string | null
+  content_changed: boolean
+}
+
+export interface BackendAnalysisCandidates {
+  total: number
+  candidates: number
+  chapters: BackendAnalysisCandidateChapter[]
+}
+
+export interface BackendBatchAnalyzeJob {
+  job_id: number
+  total: number
+  skipped: number
 }
 
 export interface BackendFact {
@@ -266,7 +302,7 @@ function mapSeverity(raw: string): IssueSeverity {
 /** 后端任务状态：pending | running | done | error（早期版本用过 queued），前端统一按 pending 处理 */
 function mapJobStatus(raw: string): JobStatus {
   if (raw === 'queued' || raw === 'pending') return 'pending'
-  if (raw === 'running' || raw === 'done' || raw === 'error') return raw
+  if (raw === 'running' || raw === 'done' || raw === 'error' || raw === 'canceled') return raw
   return 'pending'
 }
 
@@ -325,8 +361,70 @@ export function mapIssue(raw: BackendIssue): Issue {
   }
 }
 
+export function mapJobProgress(raw: BackendJob['progress']): JobProgress {
+  return {
+    total: raw?.total ?? 0,
+    completed: raw?.completed ?? 0,
+    failed: raw?.failed ?? 0,
+    current_chapter_id: raw?.current_chapter_id == null ? null : asId(raw.current_chapter_id),
+    current_chapter_title: raw?.current_chapter_title || null,
+    issues_found: raw?.issues_found ?? 0,
+  }
+}
+
+/** 只有批量任务才有 failures + completed 的汇总；单章结果不当批量解析 */
+export function mapBatchJobResult(raw: unknown): BatchJobResult | null {
+  if (!raw || typeof raw !== 'object') return null
+  const data = raw as Record<string, unknown>
+  if (!Array.isArray(data.failures) || typeof data.completed !== 'number') return null
+  return {
+    total: Number(data.total ?? 0),
+    completed: Number(data.completed ?? 0),
+    failed: Number(data.failed ?? 0),
+    issues_found: Number(data.issues_found ?? 0),
+    failures: data.failures.map((item) => {
+      const failure = (item ?? {}) as Record<string, unknown>
+      return {
+        chapter_id: failure.chapter_id == null ? '' : asId(failure.chapter_id as number),
+        title: String(failure.title ?? ''),
+        error: String(failure.error ?? ''),
+      }
+    }),
+    elapsed_seconds: Number(data.elapsed_seconds ?? 0),
+  }
+}
+
 export function mapJob(raw: BackendJob): Job {
-  return { status: mapJobStatus(raw.status), progress: raw.progress, message: raw.message }
+  return {
+    status: mapJobStatus(raw.status),
+    progress: mapJobProgress(raw.progress),
+    message: raw.message,
+    result: mapBatchJobResult(raw.result),
+  }
+}
+
+export function mapBatchAnalyzeJob(raw: BackendBatchAnalyzeJob): BatchAnalyzeJob {
+  return {
+    job_id: asId(raw.job_id),
+    total: raw.total ?? 0,
+    skipped: raw.skipped ?? 0,
+  }
+}
+
+export function mapAnalysisCandidates(raw: BackendAnalysisCandidates): AnalysisCandidates {
+  const chapters = (raw.chapters ?? []).map((chapter) => ({
+    id: asId(chapter.id),
+    title: chapter.title ?? '',
+    sort_order: chapter.sort_order ?? 0,
+    word_count: chapter.word_count ?? 0,
+    analyzed_at: chapter.analyzed_at || null,
+    content_changed: Boolean(chapter.content_changed),
+  }))
+  return {
+    total: raw.total ?? chapters.length,
+    candidates: raw.candidates ?? chapters.filter((chapter) => chapter.content_changed).length,
+    chapters,
+  }
 }
 
 export function mapFact(raw: BackendFact): CharacterFact {
