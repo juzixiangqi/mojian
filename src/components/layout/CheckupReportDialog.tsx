@@ -2,7 +2,7 @@
  * 体检报告：全书统计、重点问题、按章列表与筛选。
  * 点击问题复用 jumpToText 定位正文；关闭后焦点回到触发按钮。
  */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ChevronRight, RefreshCw, Stethoscope, X } from 'lucide-react'
 import { api } from '../../services/api'
 import { jumpToText } from '../../store/useJumpStore'
@@ -25,6 +25,7 @@ import {
   truncateSummary,
   type CheckupFilters,
 } from '../../utils/checkupReport'
+import { useDialogFocus } from '../common/useDialogFocus'
 
 const SEVERITY_BADGE: Record<IssueSeverity, string> = {
   high: 'border-error/50 text-error',
@@ -64,54 +65,97 @@ export function CheckupReportDialog({
   const [report, setReport] = useState<CheckupReport | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [filters, setFilters] = useState<CheckupFilters>(DEFAULT_CHECKUP_FILTERS)
+  /** 刷新时保留当前报告与筛选，只额外展示加载态 */
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
 
   const dialogRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  /** 丢弃切换书籍或关闭对话框后才返回的旧响应 */
+  const requestTokenRef = useRef(0)
 
-  const load = async () => {
-    if (!bookId) {
-      setError('还没有打开的书')
-      setPhase('error')
+  const load = useCallback(
+    async (mode: 'initial' | 'refresh' = 'initial') => {
+      const token = ++requestTokenRef.current
+      if (!bookId) {
+        setError('还没有打开的书')
+        setPhase('error')
+        setRefreshing(false)
+        return
+      }
+      if (mode === 'initial') {
+        setPhase('loading')
+        setError(null)
+      } else {
+        setRefreshing(true)
+        setRefreshError(null)
+      }
+      try {
+        const data = await api.getCheckupReport(bookId)
+        if (token !== requestTokenRef.current) return
+        setReport(data)
+        setPhase('ready')
+      } catch (requestError) {
+        if (token !== requestTokenRef.current) return
+        const message = toMessage(requestError)
+        // 刷新失败时保留旧报告，避免作者刚看到的内容整块消失
+        if (mode === 'refresh') {
+          setRefreshError(message)
+        } else {
+          setError(message)
+          setPhase('error')
+        }
+      } finally {
+        if (token === requestTokenRef.current) setRefreshing(false)
+      }
+    },
+    [bookId],
+  )
+
+  useEffect(() => {
+    if (!open) {
+      requestTokenRef.current += 1
       return
     }
-    setPhase('loading')
-    setError(null)
-    try {
-      const data = await api.getCheckupReport(bookId)
-      setReport(data)
-      setFilters(DEFAULT_CHECKUP_FILTERS)
-      setPhase('ready')
-    } catch (requestError) {
-      setError(toMessage(requestError))
-      setPhase('error')
-    }
-  }
-
-  useEffect(() => {
-    if (!open) return
+    requestTokenRef.current += 1
     setReport(null)
     setFilters(DEFAULT_CHECKUP_FILTERS)
-    void load()
-    // 只在打开时加载
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, bookId])
-
-  useEffect(() => {
-    if (!open) return
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      onCloseRef.current()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    dialogRef.current?.focus()
+    setError(null)
+    setRefreshError(null)
+    setRefreshing(false)
+    void load('initial')
     return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      previous?.focus()
+      requestTokenRef.current += 1
     }
-  }, [open])
+  }, [open, bookId, load])
+
+  useDialogFocus(open, dialogRef, () => onCloseRef.current())
+
+  const statusByChapter = useMemo(
+    () =>
+      new Map<string, ChapterAnalysisStatus>(
+        (report?.chapters ?? []).map((chapter) => [chapter.chapter_id, chapter.analysis_status]),
+      ),
+    [report],
+  )
+  const bookIssues = useMemo(
+    () => (report ? filterTopIssues(report.top_issues, filters, statusByChapter) : []),
+    [report, filters, statusByChapter],
+  )
+  const chapters = useMemo(
+    () => (report ? filterChapterTopIssues(report.chapters, filters) : []),
+    [report, filters],
+  )
+  const issueTypes = useMemo(() => (report ? collectIssueTypes(report) : []), [report])
+
+  // 刷新后某个问题类型可能已经消失：把失效的类型筛选恢复为「全部」
+  useEffect(() => {
+    if (!report) return
+    setFilters((prev) =>
+      prev.type === 'all' || Object.hasOwn(report.summary.by_type, prev.type) ? prev : { ...prev, type: 'all' },
+    )
+  }, [report])
 
   /** 关闭报告后定位到正文：复用现有 issue 高亮/滚动，不新造一套 */
   const jumpToIssue = (issue: CheckupTopIssue, fallbackChapterId: string) => {
@@ -123,14 +167,14 @@ export function CheckupReportDialog({
 
   if (!open) return null
 
-  const statusByChapter = new Map<string, ChapterAnalysisStatus>(
-    (report?.chapters ?? []).map((chapter) => [chapter.chapter_id, chapter.analysis_status]),
-  )
-  const bookIssues = report ? filterTopIssues(report.top_issues, filters, statusByChapter) : []
-  const chapters = report ? filterChapterTopIssues(report.chapters, filters) : []
+  const totalChapters = report?.summary.total_chapters ?? 0
   const emptyBook = (report?.summary.open_issues ?? 0) === 0
   const emptyFiltered =
-    !emptyBook && bookIssues.length === 0 && chapters.every((chapter) => chapter.top_issues.length === 0)
+    !emptyBook &&
+    totalChapters > 0 &&
+    chapters.length > 0 &&
+    bookIssues.length === 0 &&
+    chapters.every((chapter) => chapter.top_issues.length === 0)
 
   const renderIssue = (
     issue: CheckupTopIssue,
@@ -167,12 +211,15 @@ export function CheckupReportDialog({
     </li>
   )
 
+  const refreshReport = () => void load(report ? 'refresh' : 'initial')
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-busy={phase === 'loading' || refreshing}
         aria-labelledby="checkup-report-title"
         tabIndex={-1}
         className="flex max-h-[90vh] w-full max-w-[880px] flex-col rounded-lg border border-border bg-panel shadow-panel outline-none"
@@ -192,12 +239,13 @@ export function CheckupReportDialog({
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              title="刷新报告"
-              onClick={() => void load()}
-              disabled={phase === 'loading'}
+              title={refreshing ? '正在刷新报告' : '刷新报告'}
+              aria-label="刷新报告"
+              onClick={refreshReport}
+              disabled={phase === 'loading' || refreshing}
               className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -246,7 +294,7 @@ export function CheckupReportDialog({
                 className="rounded-md border border-border bg-bg px-2 py-1 text-[12px] text-ink"
               >
                 <option value="all">类型：全部</option>
-                {collectIssueTypes(report).map((type) => (
+                {issueTypes.map((type) => (
                   <option key={type} value={type}>
                     {resolveIssueLabel(type)}
                   </option>
@@ -289,7 +337,7 @@ export function CheckupReportDialog({
               <p className="text-[13px] leading-relaxed text-error">{error}</p>
               <button
                 type="button"
-                onClick={() => void load()}
+                onClick={refreshReport}
                 className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink hover:bg-hover"
               >
                 重试
@@ -299,9 +347,33 @@ export function CheckupReportDialog({
 
           {phase === 'ready' && report ? (
             <div className="space-y-4">
+              {refreshing ? (
+                <p className="text-[12px] text-muted" aria-live="polite">
+                  正在刷新报告…
+                </p>
+              ) : null}
+
+              {refreshError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-error/50 bg-bg px-3 py-2"
+                >
+                  <p className="text-[12px] leading-relaxed text-error">刷新失败：{refreshError}</p>
+                  <button
+                    type="button"
+                    onClick={refreshReport}
+                    className="rounded-md border border-border px-2 py-1 text-[12px] text-ink hover:bg-hover"
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : null}
+
               {emptyBook ? (
                 <p className="rounded-md border border-border bg-bg px-3 py-3 text-[13px] text-muted">
-                  这本书目前没有待处理的问题。
+                  {totalChapters === 0
+                    ? '这本书还没有章节，先写一点或导入 TXT 吧。'
+                    : '这本书目前没有待处理的问题。'}
                 </p>
               ) : null}
 
@@ -320,11 +392,12 @@ export function CheckupReportDialog({
                 </section>
               ) : null}
 
-              <section>
-                <h3 className="text-[12px] text-muted">章节</h3>
-                {chapters.length === 0 ? (
-                  <p className="mt-2 text-[12px] text-muted">没有符合筛选条件的章节。</p>
-                ) : (
+              {totalChapters > 0 ? (
+                <section>
+                  <h3 className="text-[12px] text-muted">章节</h3>
+                  {chapters.length === 0 ? (
+                    <p className="mt-2 text-[12px] text-muted">没有符合筛选条件的章节。</p>
+                  ) : (
                   <ul className="mt-2 space-y-2">
                     {chapters.map((chapter) => (
                       <li key={chapter.chapter_id} className="rounded-md border border-border bg-bg">
@@ -402,7 +475,8 @@ export function CheckupReportDialog({
                     ))}
                   </ul>
                 )}
-              </section>
+                </section>
+              ) : null}
 
               {emptyFiltered ? (
                 <p className="rounded-md border border-border bg-bg px-3 py-3 text-[13px] text-muted">
@@ -415,9 +489,7 @@ export function CheckupReportDialog({
 
         <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-4 py-3">
           <p className="text-[12px] text-muted">
-            {filters.severity === 'all' && filters.type === 'all' && filters.status === 'all'
-              ? '点击问题可跳转到正文对应位置'
-              : '筛选只影响展示，不改变分析结果'}
+            {hasActiveFilters(filters) ? '筛选只影响展示，不改变分析结果' : '点击问题可跳转到正文对应位置'}
           </p>
           <div className="flex items-center gap-2">
             <button

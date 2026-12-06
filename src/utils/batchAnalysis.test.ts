@@ -6,6 +6,7 @@ import {
   isJobFinished,
   isSelectable,
   progressPercent,
+  selectedChapterIds,
 } from './batchAnalysis'
 
 function chapter(id: string, contentChanged: boolean): AnalysisCandidateChapter {
@@ -50,6 +51,14 @@ describe('全书体检选择逻辑', () => {
     expect(estimateCalls(0)).toBe(0)
     expect(estimateCalls(1)).toBe(3)
     expect(estimateCalls(3)).toBe(9)
+  })
+
+  it('提交时按候选顺序生成章节 id，并过滤不可选项', () => {
+    const chapters = [chapter('3', true), chapter('1', true), chapter('2', false)]
+    const selected = new Set(['1', '2', '3'])
+    expect(selectedChapterIds(chapters, selected, false)).toEqual(['3', '1'])
+    expect(selectedChapterIds(chapters, selected, true)).toEqual(['3', '1', '2'])
+    expect(selectedChapterIds(chapters, new Set(), true)).toEqual([])
   })
 })
 
