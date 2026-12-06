@@ -18,9 +18,47 @@ router = APIRouter(tags=["analysis"])
 
 ISSUE_STATUSES = ("open", "ignored", "dismissed_false_positive", "resolved")
 
+SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
+CHAPTER_TOP_ISSUES = 3
+BOOK_TOP_ISSUES = 10
+
 LLM_NOT_CONFIGURED_MESSAGE = (
     "尚未配置模型服务，请在 server/config.yaml 填写 base_url / api_key / model"
 )
+
+
+def _issue_sort_key(row: dict) -> tuple:
+    return (
+        SEVERITY_ORDER.get(str(row["severity"] or ""), 3),
+        int(row["start_offset"] or 0),
+        int(row["id"] or 0),
+    )
+
+
+def _issue_counts(rows: list[dict]) -> tuple[dict[str, int], dict[str, int]]:
+    by_severity = {"error": 0, "warning": 0, "info": 0}
+    by_type: dict[str, int] = {}
+    for row in rows:
+        severity = str(row["severity"] or "")
+        if severity in by_severity:
+            by_severity[severity] += 1
+        issue_type = str(row["type"] or "")
+        if issue_type:
+            by_type[issue_type] = by_type.get(issue_type, 0) + 1
+    return by_severity, by_type
+
+
+def _issue_brief(row: dict) -> dict:
+    return {
+        "id": int(row["id"]),
+        "type": row["type"] or "",
+        "severity": row["severity"] or "info",
+        "message": row["message"] or "",
+        "excerpt": row["excerpt"] or "",
+        "start_offset": int(row["start_offset"] or 0),
+        "end_offset": int(row["end_offset"] or 0),
+        "status": row["status"] or "open",
+    }
 
 
 @router.post("/chapters/{chapter_id}/analyze", status_code=202)
@@ -67,6 +105,90 @@ def analysis_candidates(book_id: int) -> dict:
     ]
     candidates = sum(1 for chapter in chapters if chapter["content_changed"])
     return {"total": len(chapters), "candidates": candidates, "chapters": chapters}
+
+
+@router.get("/books/{book_id}/checkup-report")
+def checkup_report(book_id: int) -> dict:
+    """全书体检报告：只聚合 open issue，不触发任何模型调用。"""
+    get_book_or_404(book_id)
+    chapters = batch.book_chapters(book_id)
+    rows = db.query_all(
+        """SELECT i.id, i.chapter_id, i.type, i.severity, i.message, i.excerpt,
+                  i.start_offset, i.end_offset, i.status
+           FROM issues i
+           JOIN chapters c ON c.id = i.chapter_id
+           WHERE c.book_id = ? AND i.status = 'open'""",
+        (book_id,),
+    )
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["chapter_id"]), []).append(row)
+
+    titles = {int(chapter["id"]): chapter["title"] or "" for chapter in chapters}
+    status_counts = {"analyzed": 0, "stale": 0, "unanalyzed": 0}
+    chapter_items = []
+    for chapter in chapters:
+        chapter_id = int(chapter["id"])
+        chapter_rows = sorted(grouped.get(chapter_id, []), key=_issue_sort_key)
+        if not chapter.get("analyzed_content_hash"):
+            analysis_status = "unanalyzed"
+        elif batch.needs_analysis(chapter):
+            analysis_status = "stale"
+        else:
+            analysis_status = "analyzed"
+        status_counts[analysis_status] += 1
+        by_severity, by_type = _issue_counts(chapter_rows)
+        chapter_items.append(
+            {
+                "chapter_id": chapter_id,
+                "title": chapter["title"] or "",
+                "sort_order": int(chapter["sort_order"] or 0),
+                "word_count": int(chapter["word_count"] or 0),
+                "analysis_status": analysis_status,
+                "analyzed_at": chapter["analyzed_at"],
+                "open_issues": len(chapter_rows),
+                "by_severity": by_severity,
+                "by_type": by_type,
+                "top_issues": [
+                    _issue_brief(row) for row in chapter_rows[:CHAPTER_TOP_ISSUES]
+                ],
+            }
+        )
+
+    summary_by_severity, summary_by_type = _issue_counts(rows)
+    top_issues = []
+    for row in sorted(rows, key=_issue_sort_key)[:BOOK_TOP_ISSUES]:
+        chapter_id = int(row["chapter_id"])
+        top_issues.append(
+            {
+                "id": int(row["id"]),
+                "chapter_id": chapter_id,
+                "chapter_title": titles.get(chapter_id, ""),
+                "type": row["type"] or "",
+                "severity": row["severity"] or "info",
+                "message": row["message"] or "",
+                "excerpt": row["excerpt"] or "",
+                "start_offset": int(row["start_offset"] or 0),
+                "end_offset": int(row["end_offset"] or 0),
+                "status": row["status"] or "open",
+            }
+        )
+
+    return {
+        "book_id": book_id,
+        "generated_at": now_iso(),
+        "summary": {
+            "total_chapters": len(chapters),
+            "analyzed": status_counts["analyzed"],
+            "stale": status_counts["stale"],
+            "unanalyzed": status_counts["unanalyzed"],
+            "open_issues": len(rows),
+            "by_severity": summary_by_severity,
+            "by_type": summary_by_type,
+        },
+        "chapters": chapter_items,
+        "top_issues": top_issues,
+    }
 
 
 @router.post("/books/{book_id}/analyze-batch", status_code=202)

@@ -915,6 +915,51 @@
         ]
       }
     },
+    "/api/books/{book_id}/checkup-report": {
+      "get": {
+        "description": "全书体检报告：只聚合 open issue，不触发任何模型调用。",
+        "operationId": "checkup_report_api_books__book_id__checkup_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "book_id",
+            "required": true,
+            "schema": {
+              "title": "Book Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Checkup Report Api Books  Book Id  Checkup Report Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Checkup Report",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/books/{book_id}/foreshadowings": {
       "get": {
         "operationId": "list_foreshadowings_api_books__book_id__foreshadowings_get",
