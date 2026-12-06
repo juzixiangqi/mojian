@@ -1,0 +1,37 @@
+/* 设计 token：亮色为写作主场景，暗色跟随 .dark 类切换 */
+
+:root {
+  --bg: #faf7f2;
+  --panel: #f3efe7;
+  --ink: #2b2b2b;
+  --border: #e2dcd0;
+  --muted: #8b8478;
+  --hover: rgba(43, 43, 43, 0.045);
+
+  --error: #c0392b;
+  --warning: #c87f0a;
+  --foreshadow: #7d5ba6;
+  --info: #4a7a96;
+  --success: #4c8055;
+
+  --radius: 6px;
+  --shadow: 0 1px 2px rgba(43, 43, 43, 0.06);
+}
+
+.dark {
+  --bg: #1e1b18;
+  --panel: #26221e;
+  --ink: #d8d3c8;
+  --border: #3a352e;
+  --muted: #8e877b;
+  --hover: rgba(216, 211, 200, 0.06);
+
+  /* 文档只给出亮色状态色；暗色下取同色相的提亮值以保证可读性 */
+  --error: #e0705f;
+  --warning: #e0a03a;
+  --foreshadow: #a98bcb;
+  --info: #7faac4;
+  --success: #7db086;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}

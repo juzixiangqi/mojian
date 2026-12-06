@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.pytest_cache/
+# 本地模型密钥配置，禁止入库
+config.yaml

@@ -1,0 +1,93 @@
+/** 左栏：书名、章节树、底部「新建章节」 */
+import { useEffect, useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
+import { useBookStore } from '../../store/useBookStore'
+
+export function LeftSidebar() {
+  const book = useBookStore((state) => state.book)
+  const chapters = useBookStore((state) => state.chapters)
+  const currentChapterId = useBookStore((state) => state.chapter?.id ?? null)
+  const selectChapter = useBookStore((state) => state.selectChapter)
+  const createChapter = useBookStore((state) => state.createChapter)
+
+  const [creating, setCreating] = useState(false)
+  const [title, setTitle] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (creating) inputRef.current?.focus()
+  }, [creating])
+
+  const submit = async () => {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    setCreating(false)
+    setTitle('')
+    await createChapter(trimmed)
+  }
+
+  return (
+    <aside className="flex h-full w-[240px] shrink-0 flex-col border-r border-border bg-panel">
+      <div className="px-5 pt-6 pb-4">
+        <p className="text-[11px] tracking-[0.24em] text-muted">墨鉴</p>
+        <h1 className="mt-1 truncate font-serif text-[18px] text-ink" title={book?.title}>
+          {book?.title}
+        </h1>
+      </div>
+
+      <nav aria-label="章节" className="min-h-0 flex-1 overflow-y-auto px-2">
+        <ul className="space-y-0.5">
+          {chapters.map((chapter) => {
+            const active = chapter.id === currentChapterId
+            return (
+              <li key={chapter.id}>
+                <button
+                  type="button"
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => void selectChapter(chapter.id)}
+                  className={`block w-full truncate rounded-md px-3 py-2 text-left text-[14px] ${
+                    active ? 'bg-bg text-ink shadow-panel' : 'text-muted hover:bg-hover hover:text-ink'
+                  }`}
+                  title={chapter.title}
+                >
+                  {chapter.title}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+
+      <div className="border-t border-border p-3">
+        {creating ? (
+          <input
+            ref={inputRef}
+            value={title}
+            placeholder="章节标题，回车创建"
+            onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void submit()
+              if (event.key === 'Escape') {
+                setCreating(false)
+                setTitle('')
+              }
+            }}
+            onBlur={() => {
+              if (!title.trim()) setCreating(false)
+            }}
+            className="w-full rounded-md border border-border bg-bg px-3 py-2 text-[14px] text-ink outline-none focus:border-info"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-[14px] text-muted hover:bg-hover hover:text-ink"
+          >
+            <Plus className="h-4 w-4" />
+            新建章节
+          </button>
+        )}
+      </div>
+    </aside>
+  )
+}

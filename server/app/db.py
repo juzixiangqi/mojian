@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import get_settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS books(
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS chapters(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER REFERENCES books,
+    title TEXT,
+    sort_order INTEGER,
+    content TEXT DEFAULT '',
+    word_count INTEGER DEFAULT 0,
+    created_at TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS characters(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER,
+    name TEXT NOT NULL,
+    aliases TEXT DEFAULT '[]',
+    description TEXT DEFAULT '',
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS facts(
+    id INTEGER PRIMARY KEY,
+    subject_type TEXT CHECK(subject_type IN ('character', 'setting')),
+    subject_id INTEGER,
+    attribute TEXT,
+    value TEXT,
+    valid_from_chapter INTEGER NOT NULL,
+    valid_to_chapter INTEGER,
+    source_chapter_id INTEGER,
+    source_excerpt TEXT,
+    created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER,
+    name TEXT,
+    type TEXT,
+    keys TEXT DEFAULT '[]',
+    content TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS foreshadowings(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER,
+    title TEXT,
+    description TEXT,
+    planted_chapter_id INTEGER,
+    planted_excerpt TEXT,
+    expected_payoff TEXT,
+    progress_notes TEXT DEFAULT '',
+    status TEXT CHECK(status IN ('planted', 'advancing', 'paid_off', 'abandoned')),
+    created_at TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS timeline_events(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER,
+    chapter_id INTEGER,
+    story_time_label TEXT,
+    description TEXT,
+    evidence_quote TEXT DEFAULT '',
+    sort_key REAL
+);
+
+CREATE TABLE IF NOT EXISTS issues(
+    id INTEGER PRIMARY KEY,
+    chapter_id INTEGER,
+    type TEXT,
+    severity TEXT,
+    start_offset INTEGER,
+    end_offset INTEGER,
+    excerpt TEXT,
+    message TEXT,
+    evidence TEXT DEFAULT '[]',
+    status TEXT DEFAULT 'open',
+    created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS jobs(
+    id INTEGER PRIMARY KEY,
+    type TEXT,
+    target_id INTEGER,
+    status TEXT,
+    progress INTEGER DEFAULT 0,
+    message TEXT DEFAULT '',
+    result TEXT,
+    created_at TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS chunks(
+    id INTEGER PRIMARY KEY,
+    chapter_id INTEGER,
+    seq INTEGER,
+    text TEXT
+);
+
+CREATE TABLE IF NOT EXISTS relations(
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER,
+    from_character_id INTEGER,
+    to_character_id INTEGER,
+    label TEXT,
+    description TEXT DEFAULT '',
+    valid_from_chapter INTEGER,
+    source_chapter_id INTEGER,
+    source_excerpt TEXT DEFAULT '',
+    created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS vector_meta(
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    text,
+    content='chunks',
+    content_rowid='id'
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapters_book ON chapters(book_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_characters_book ON characters(book_id);
+CREATE INDEX IF NOT EXISTS idx_facts_subject ON facts(subject_type, subject_id, attribute);
+CREATE INDEX IF NOT EXISTS idx_settings_book ON settings(book_id);
+CREATE INDEX IF NOT EXISTS idx_foreshadowings_book ON foreshadowings(book_id, status);
+CREATE INDEX IF NOT EXISTS idx_timeline_book ON timeline_events(book_id, chapter_id);
+CREATE INDEX IF NOT EXISTS idx_issues_chapter ON issues(chapter_id, status);
+CREATE INDEX IF NOT EXISTS idx_chunks_chapter ON chunks(chapter_id, seq);
+CREATE INDEX IF NOT EXISTS idx_relations_book ON relations(book_id);
+CREATE INDEX IF NOT EXISTS idx_relations_from ON relations(from_character_id);
+CREATE INDEX IF NOT EXISTS idx_relations_to ON relations(to_character_id);
+"""
+
+try:
+    import sqlite_vec
+except Exception as _exc:  # pragma: no cover - 依赖缺失时延迟报错
+    sqlite_vec = None
+    _VEC_LOAD_ERROR: str | None = f"sqlite-vec 导入失败：{_exc}"
+else:
+    _VEC_LOAD_ERROR = None
+
+_lock = threading.RLock()
+_conn: sqlite3.Connection | None = None
+
+
+def _connect() -> sqlite3.Connection:
+    global _VEC_LOAD_ERROR
+    path = Path(get_settings().db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    if sqlite_vec is not None:
+        try:
+            conn.enable_load_extension(True)
+            sqlite_vec.load(conn)
+            conn.enable_load_extension(False)
+            _VEC_LOAD_ERROR = None
+        except Exception as exc:
+            _VEC_LOAD_ERROR = f"sqlite-vec 扩展加载失败：{exc}"
+    conn.executescript(SCHEMA)
+    _migrate(conn)
+    conn.commit()
+    return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """轻量迁移：给已有库补新增列（CREATE TABLE IF NOT EXISTS 不会改动旧表）。"""
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(timeline_events)").fetchall()
+    }
+    if "evidence_quote" not in columns:
+        conn.execute("ALTER TABLE timeline_events ADD COLUMN evidence_quote TEXT DEFAULT ''")
+
+
+def vec_error() -> str | None:
+    """sqlite-vec 不可用时返回原因，供向量服务显式报错。"""
+    return _VEC_LOAD_ERROR
+
+
+def get_conn() -> sqlite3.Connection:
+    global _conn
+    if _conn is None:
+        with _lock:
+            if _conn is None:
+                _conn = _connect()
+    return _conn
+
+
+def init_db() -> None:
+    get_conn()
+
+
+def close() -> None:
+    global _conn
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+            _conn = None
+
+
+@contextmanager
+def transaction() -> Iterator[sqlite3.Connection]:
+    with _lock:
+        conn = get_conn()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def query_all(sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    with _lock:
+        rows = get_conn().execute(sql, params).fetchall()
+        return [dict(row) for row in rows]
+
+
+def query_one(sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+    with _lock:
+        row = get_conn().execute(sql, params).fetchone()
+        return dict(row) if row is not None else None
+
+
+def execute(sql: str, params: tuple[Any, ...] = ()) -> int:
+    with transaction() as conn:
+        cursor = conn.execute(sql, params)
+        return int(cursor.lastrowid or 0)

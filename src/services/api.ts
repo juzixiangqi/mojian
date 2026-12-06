@@ -1,0 +1,78 @@
+/**
+ * API 层抽象：业务代码只依赖这里的 MoJianApi 接口。
+ * 未设置 VITE_API_BASE 时使用 mock 实现，设置后走 HTTP 实现（${VITE_API_BASE}/api）。
+ */
+import type {
+  AnalyzeJob,
+  Book,
+  Chapter,
+  ChapterSummary,
+  Character,
+  CharacterFact,
+  CharacterFactInput,
+  CharacterPatch,
+  CharacterRelation,
+  CharacterSummary,
+  CreateBookInput,
+  CreateChapterInput,
+  Foreshadowing,
+  ForeshadowingInput,
+  ForeshadowingPatch,
+  ForeshadowStatus,
+  Issue,
+  IssueStatus,
+  Job,
+  QueryResponse,
+  SaveContentResult,
+  Setting,
+  SettingInput,
+  TimelineEvent,
+} from '../types/api'
+import { httpApi } from './http'
+import { mockApi } from './mock/api'
+
+/** 与 API 契约 v1.0 一一对应的方法集合 */
+export interface MoJianApi {
+  // 书籍与章节
+  listBooks(): Promise<Book[]>
+  createBook(input: CreateBookInput): Promise<Book>
+  listChapters(bookId: string): Promise<ChapterSummary[]>
+  createChapter(bookId: string, input: CreateChapterInput): Promise<ChapterSummary>
+  getChapter(chapterId: string): Promise<Chapter>
+  saveChapterContent(chapterId: string, content: string): Promise<SaveContentResult>
+
+  // 分析任务与审阅
+  analyzeChapter(chapterId: string): Promise<AnalyzeJob>
+  getJob(jobId: string): Promise<Job>
+  listIssues(chapterId: string): Promise<Issue[]>
+  updateIssueStatus(issueId: string, status: IssueStatus): Promise<Issue>
+
+  // 人物
+  listCharacters(bookId: string): Promise<CharacterSummary[]>
+  getCharacter(characterId: string): Promise<Character>
+  getCharacterFacts(characterId: string, asOfChapter: number): Promise<CharacterFact[]>
+  /** 全书人物关系，用于人物图谱 */
+  listRelations(bookId: string): Promise<CharacterRelation[]>
+  updateCharacter(characterId: string, patch: CharacterPatch): Promise<Character>
+  addCharacterFact(characterId: string, input: CharacterFactInput): Promise<CharacterFact>
+
+  // 世界观设定
+  listSettings(bookId: string): Promise<Setting[]>
+  createSetting(bookId: string, input: SettingInput): Promise<Setting>
+
+  // 伏笔
+  listForeshadowings(bookId: string, status?: ForeshadowStatus): Promise<Foreshadowing[]>
+  createForeshadowing(bookId: string, input: ForeshadowingInput): Promise<Foreshadowing>
+  updateForeshadowing(foreshadowingId: string, patch: ForeshadowingPatch): Promise<Foreshadowing>
+
+  // 时间线与问答
+  getTimeline(bookId: string): Promise<TimelineEvent[]>
+  query(bookId: string, question: string): Promise<QueryResponse>
+}
+
+const apiBase = import.meta.env.VITE_API_BASE as string | undefined
+
+/** 当前是否运行在 mock 数据上 */
+export const IS_MOCK = !apiBase
+
+export const api: MoJianApi = IS_MOCK ? mockApi : httpApi

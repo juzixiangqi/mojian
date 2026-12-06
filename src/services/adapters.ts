@@ -1,0 +1,360 @@
+﻿/**
+ * 后端响应 → 前端类型的边界映射。
+ *
+ * 契约文档没有写死的地方（id 类型、severity 取值、伏笔/时间线的字段名与形状），
+ * 真实后端有自己的选择。这里集中做一次映射，让组件只依赖 types/api.ts 里的形状，
+ * 后端侧的不一致全部收敛在这个文件里。每处映射都在注释里标了对应后端字段。
+ */
+import type {
+  Book,
+  Chapter,
+  ChapterSummary,
+  Character,
+  CharacterFact,
+  CharacterRelation,
+  CharacterSummary,
+  Citation,
+  Foreshadowing,
+  ForeshadowingInput,
+  ForeshadowingPatch,
+  ForeshadowStatus,
+  Issue,
+  IssueEvidence,
+  IssueSeverity,
+  IssueStatus,
+  IssueType,
+  Job,
+  JobStatus,
+  QueryResponse,
+  Setting,
+  TimelineEvent,
+} from '../types/api'
+
+/** 后端 id 是整数，前端类型统一用字符串 */
+export function asId(value: number | string | null | undefined): string {
+  return value === null || value === undefined ? '' : String(value)
+}
+
+export interface BackendBook {
+  id: number
+  title: string
+  created_at: string
+  updated_at: string
+}
+
+export interface BackendChapter {
+  id: number
+  book_id: number
+  title: string
+  sort_order: number
+  word_count: number
+  updated_at: string
+  content?: string
+}
+
+export interface BackendEvidence {
+  chapter_id: number
+  quote: string
+  note?: string
+}
+
+export interface BackendIssue {
+  id: number
+  chapter_id: number
+  type: string
+  severity: string
+  start_offset: number
+  end_offset: number
+  excerpt: string
+  message: string
+  evidence: BackendEvidence[] | null
+  status: string
+}
+
+export interface BackendJob {
+  id: number
+  status: string
+  progress: number
+  message?: string
+}
+
+export interface BackendFact {
+  id: number
+  subject_id: number
+  attribute: string
+  value: string
+  valid_from_chapter: number
+  valid_to_chapter: number | null
+  source_chapter_id: number | null
+  source_excerpt?: string
+}
+
+export interface BackendRelation {
+  id: number
+  book_id: number
+  from_character_id: number
+  to_character_id: number
+  from_name: string
+  to_name: string
+  label: string
+  description?: string
+  valid_from_chapter?: number
+  source_chapter_id?: number | null
+  source_excerpt?: string
+}
+
+export interface BackendCharacter {
+  id: number
+  book_id: number
+  name: string
+  aliases: string[]
+  description: string
+  facts?: BackendFact[]
+  relations?: BackendRelation[]
+  appearances?: { chapter_id: number; title: string; sort_order: number }[]
+}
+
+export interface BackendSetting {
+  id: number
+  book_id: number
+  name: string
+  type: string
+  keys: string[]
+  content: string
+}
+
+export interface BackendForeshadow {
+  id: number
+  book_id: number
+  title: string
+  description: string
+  planted_chapter_id: number | null
+  planted_excerpt: string
+  expected_payoff: string
+  progress_notes: string
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export interface BackendTimelineGroup {
+  chapter_id: number
+  chapter_title: string
+  sort_order: number
+  events: {
+    id: number
+    chapter_id: number
+    story_time_label: string
+    description: string
+    sort_key: number
+    /** 后端唯一命中同章未处理的 timeline issue 时给出，否则省略或为 null */
+    issue_id?: number | null
+    /** 用于匹配 issue 的证据句 */
+    evidence_quote?: string
+  }[]
+}
+
+export interface BackendQuery {
+  answer: string
+  citations: { chapter_id: number; start_offset: number; end_offset: number; excerpt: string }[]
+}
+
+/** 后端 severity 为 error | warning | info，前端按 高/中/低 展示 */
+function mapSeverity(raw: string): IssueSeverity {
+  if (raw === 'error') return 'high'
+  if (raw === 'warning') return 'medium'
+  return 'low'
+}
+
+/** 后端任务状态：pending | running | done | error（早期版本用过 queued），前端统一按 pending 处理 */
+function mapJobStatus(raw: string): JobStatus {
+  if (raw === 'queued' || raw === 'pending') return 'pending'
+  if (raw === 'running' || raw === 'done' || raw === 'error') return raw
+  return 'pending'
+}
+
+/** 后端伏笔状态：planted | advancing | paid_off | abandoned */
+const FORESHADOW_STATUS_FROM_BACKEND: Record<string, ForeshadowStatus> = {
+  planted: 'open',
+  advancing: 'in_progress',
+  paid_off: 'resolved',
+  abandoned: 'forgotten',
+}
+
+const FORESHADOW_STATUS_TO_BACKEND: Record<ForeshadowStatus, string> = {
+  open: 'planted',
+  in_progress: 'advancing',
+  resolved: 'paid_off',
+  forgotten: 'abandoned',
+}
+
+export function mapBook(raw: BackendBook): Book {
+  return { id: asId(raw.id), title: raw.title, created_at: raw.created_at, updated_at: raw.updated_at }
+}
+
+export function mapChapterSummary(raw: BackendChapter): ChapterSummary {
+  return {
+    id: asId(raw.id),
+    book_id: asId(raw.book_id),
+    title: raw.title,
+    sort_order: raw.sort_order,
+    word_count: raw.word_count,
+    updated_at: raw.updated_at,
+  }
+}
+
+export function mapChapter(raw: BackendChapter): Chapter {
+  return { ...mapChapterSummary(raw), content: raw.content ?? '' }
+}
+
+export function mapIssue(raw: BackendIssue): Issue {
+  const evidence: IssueEvidence[] = (raw.evidence ?? []).map((item) => ({
+    chapter_id: asId(item.chapter_id),
+    // 后端证据字段叫 quote
+    excerpt: item.quote,
+    note: item.note,
+  }))
+  return {
+    id: asId(raw.id),
+    chapter_id: asId(raw.chapter_id),
+    type: raw.type as IssueType,
+    severity: mapSeverity(raw.severity),
+    start_offset: raw.start_offset,
+    end_offset: raw.end_offset,
+    excerpt: raw.excerpt,
+    message: raw.message,
+    evidence,
+    status: raw.status as IssueStatus,
+  }
+}
+
+export function mapJob(raw: BackendJob): Job {
+  return { status: mapJobStatus(raw.status), progress: raw.progress, message: raw.message }
+}
+
+export function mapFact(raw: BackendFact): CharacterFact {
+  return {
+    id: asId(raw.id),
+    character_id: asId(raw.subject_id),
+    attribute: raw.attribute,
+    value: raw.value,
+    valid_from_chapter: raw.valid_from_chapter,
+    valid_to_chapter: raw.valid_to_chapter,
+    // 后端允许为空（手工创建的事实没有来源章节）
+    source_chapter_id: asId(raw.source_chapter_id),
+  }
+}
+
+export function mapCharacterSummary(raw: BackendCharacter): CharacterSummary {
+  return {
+    id: asId(raw.id),
+    book_id: asId(raw.book_id),
+    name: raw.name,
+    aliases: raw.aliases ?? [],
+    // 后端没有 role 字段
+    role: '',
+    description: raw.description ?? '',
+    // 出场章节只在详情接口的 appearances 里返回
+    appearance_chapter_ids: [],
+  }
+}
+
+export function mapRelation(raw: BackendRelation): CharacterRelation {
+  return {
+    id: asId(raw.id),
+    book_id: asId(raw.book_id),
+    from_character_id: asId(raw.from_character_id),
+    from_name: raw.from_name,
+    to_character_id: asId(raw.to_character_id),
+    to_name: raw.to_name,
+    label: raw.label ?? '',
+    description: raw.description ?? '',
+    valid_from_chapter: raw.valid_from_chapter ?? 0,
+    source_chapter_id: asId(raw.source_chapter_id),
+    source_excerpt: raw.source_excerpt ?? '',
+  }
+}
+
+export function mapCharacter(raw: BackendCharacter): Character {
+  return {
+    ...mapCharacterSummary(raw),
+    facts: (raw.facts ?? []).map(mapFact),
+    relations: (raw.relations ?? []).map(mapRelation),
+    appearance_chapter_ids: (raw.appearances ?? []).map((item) => asId(item.chapter_id)),
+  }
+}
+
+export function mapSetting(raw: BackendSetting): Setting {
+  return {
+    id: asId(raw.id),
+    book_id: asId(raw.book_id),
+    name: raw.name,
+    type: raw.type,
+    keys: raw.keys ?? [],
+    content: raw.content ?? '',
+  }
+}
+
+export function mapForeshadowing(raw: BackendForeshadow): Foreshadowing {
+  return {
+    id: asId(raw.id),
+    book_id: asId(raw.book_id),
+    title: raw.title,
+    status: FORESHADOW_STATUS_FROM_BACKEND[raw.status] ?? 'open',
+    planted_chapter_id: asId(raw.planted_chapter_id),
+    planted_excerpt: raw.planted_excerpt ?? '',
+    // 后端字段叫 expected_payoff
+    planned_payoff: raw.expected_payoff ?? '',
+    // 后端不返回关联线索
+    related_clues: [],
+    created_at: raw.created_at,
+    updated_at: raw.updated_at,
+  }
+}
+
+export function toForeshadowingBody(input: ForeshadowingInput | ForeshadowingPatch): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  if (input.title !== undefined) body.title = input.title
+  if (input.planted_chapter_id !== undefined) {
+    body.planted_chapter_id = input.planted_chapter_id ? Number(input.planted_chapter_id) : null
+  }
+  if (input.planted_excerpt !== undefined) body.planted_excerpt = input.planted_excerpt
+  if (input.planned_payoff !== undefined) body.expected_payoff = input.planned_payoff
+  if (input.status !== undefined) body.status = FORESHADOW_STATUS_TO_BACKEND[input.status]
+  return body
+}
+
+/**
+ * 后端按章节分组返回时间线，事件没有标题、也没有字符偏移。
+ * 这里摊平成事件列表：标题留空（面板只展示 description），
+ * issue_id 统一成 string | null，用于面板按事件标红与定位。
+ */
+export function mapTimeline(groups: BackendTimelineGroup[]): TimelineEvent[] {
+  const events: TimelineEvent[] = []
+  for (const group of groups) {
+    for (const event of group.events) {
+      events.push({
+        id: asId(event.id),
+        book_id: '',
+        chapter_id: asId(event.chapter_id),
+        title: '',
+        description: event.description,
+        story_time: event.story_time_label,
+        order: event.sort_key,
+        issue_id: event.issue_id === null || event.issue_id === undefined ? null : asId(event.issue_id),
+        evidence_quote: event.evidence_quote,
+      })
+    }
+  }
+  return events
+}
+
+export function mapQuery(raw: BackendQuery): QueryResponse {
+  const citations: Citation[] = (raw.citations ?? []).map((item) => ({
+    chapter_id: asId(item.chapter_id),
+    start_offset: item.start_offset,
+    end_offset: item.end_offset,
+    excerpt: item.excerpt,
+  }))
+  return { answer: raw.answer, citations }
+}

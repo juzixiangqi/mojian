@@ -1,0 +1,172 @@
+/**
+ * HTTP 实现：Base 为 ${VITE_API_BASE}/api，JSON 交互。
+ * 后端（FastAPI）的字段名、枚举与 id 类型和契约不完全一致，
+ * 统一在 services/adapters.ts 里转换，本文件只负责路径、方法与解析。
+ */
+import type {
+  AnalyzeJob,
+  Book,
+  Chapter,
+  ChapterSummary,
+  Character,
+  CharacterFact,
+  CharacterFactInput,
+  CharacterPatch,
+  CharacterRelation,
+  CharacterSummary,
+  CreateBookInput,
+  CreateChapterInput,
+  Foreshadowing,
+  ForeshadowingInput,
+  ForeshadowingPatch,
+  ForeshadowStatus,
+  Issue,
+  IssueStatus,
+  Job,
+  QueryResponse,
+  SaveContentResult,
+  Setting,
+  SettingInput,
+  TimelineEvent,
+} from '../types/api'
+import type { MoJianApi } from './api'
+import {
+  mapBook,
+  mapChapter,
+  mapChapterSummary,
+  mapCharacter,
+  mapCharacterSummary,
+  mapFact,
+  mapForeshadowing,
+  mapIssue,
+  mapJob,
+  mapQuery,
+  mapRelation,
+  mapSetting,
+  mapTimeline,
+  toForeshadowingBody,
+  type BackendBook,
+  type BackendChapter,
+  type BackendCharacter,
+  type BackendFact,
+  type BackendForeshadow,
+  type BackendIssue,
+  type BackendJob,
+  type BackendQuery,
+  type BackendRelation,
+  type BackendSetting,
+  type BackendTimelineGroup,
+} from './adapters'
+
+/** 后端 API 前缀，插件宿主查 /plugins 也复用它 */
+export const API_BASE = `${import.meta.env.VITE_API_BASE ?? ''}/api`
+
+const base = API_BASE
+
+/** 后端错误统一是 {detail: string}，取其文本；否则退回状态码 */
+async function toErrorMessage(response: Response): Promise<string> {
+  const text = await response.text().catch(() => '')
+  try {
+    const data = JSON.parse(text) as { detail?: unknown }
+    if (typeof data.detail === 'string' && data.detail) return data.detail
+  } catch {
+    // 非 JSON 响应体，走下面的兜底
+  }
+  return `${response.status} ${response.statusText}${text ? `：${text.slice(0, 200)}` : ''}`
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${base}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+  })
+  if (!response.ok) throw new Error(await toErrorMessage(response))
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+function post<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
+}
+
+function put<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+}
+
+function patch<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
+}
+
+function query(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) search.set(key, String(value))
+  }
+  const text = search.toString()
+  return text ? `?${text}` : ''
+}
+
+export const httpApi: MoJianApi = {
+  listBooks: async (): Promise<Book[]> => (await request<BackendBook[]>('/books')).map(mapBook),
+  createBook: async (input: CreateBookInput) => mapBook(await post<BackendBook>('/books', input)),
+
+  listChapters: async (bookId: string): Promise<ChapterSummary[]> =>
+    (await request<BackendChapter[]>(`/books/${bookId}/chapters`)).map(mapChapterSummary),
+  createChapter: async (bookId: string, input: CreateChapterInput) =>
+    mapChapterSummary(await post<BackendChapter>(`/books/${bookId}/chapters`, input)),
+  getChapter: async (chapterId: string): Promise<Chapter> =>
+    mapChapter(await request<BackendChapter>(`/chapters/${chapterId}`)),
+  saveChapterContent: (chapterId: string, content: string) =>
+    put<SaveContentResult>(`/chapters/${chapterId}/content`, { content }),
+
+  analyzeChapter: async (chapterId: string): Promise<AnalyzeJob> => {
+    const raw = await post<{ job_id: number }>(`/chapters/${chapterId}/analyze`)
+    return { job_id: String(raw.job_id) }
+  },
+  getJob: async (jobId: string): Promise<Job> => mapJob(await request<BackendJob>(`/jobs/${jobId}`)),
+  listIssues: async (chapterId: string): Promise<Issue[]> =>
+    (await request<BackendIssue[]>(`/chapters/${chapterId}/issues`)).map(mapIssue),
+  updateIssueStatus: async (issueId: string, status: IssueStatus) =>
+    mapIssue(await patch<BackendIssue>(`/issues/${issueId}`, { status })),
+
+  listCharacters: async (bookId: string): Promise<CharacterSummary[]> =>
+    (await request<BackendCharacter[]>(`/books/${bookId}/characters`)).map(mapCharacterSummary),
+  getCharacter: async (characterId: string): Promise<Character> =>
+    mapCharacter(await request<BackendCharacter>(`/characters/${characterId}`)),
+  getCharacterFacts: async (characterId: string, asOfChapter: number): Promise<CharacterFact[]> =>
+    (await request<BackendFact[]>(`/characters/${characterId}/facts${query({ as_of_chapter: asOfChapter })}`)).map(
+      mapFact,
+    ),
+  listRelations: async (bookId: string): Promise<CharacterRelation[]> =>
+    (await request<BackendRelation[]>(`/books/${bookId}/relations`)).map(mapRelation),
+  // 后端人物没有 role 列，patch 里的 role 会被忽略
+  updateCharacter: async (characterId: string, body: CharacterPatch) =>
+    mapCharacter(await patch<BackendCharacter>(`/characters/${characterId}`, body)),
+  addCharacterFact: async (characterId: string, input: CharacterFactInput) =>
+    mapFact(await post<BackendFact>(`/characters/${characterId}/facts`, input)),
+
+  listSettings: async (bookId: string): Promise<Setting[]> =>
+    (await request<BackendSetting[]>(`/books/${bookId}/settings`)).map(mapSetting),
+  createSetting: async (bookId: string, input: SettingInput) =>
+    mapSetting(await post<BackendSetting>(`/books/${bookId}/settings`, input)),
+
+  listForeshadowings: async (bookId: string, status?: ForeshadowStatus): Promise<Foreshadowing[]> => {
+    // 后端用 planted/advancing/paid_off/abandoned，需要反向映射后再拼查询参数
+    const backendStatus = status ? toForeshadowingBody({ status }).status : undefined
+    const raw = await request<BackendForeshadow[]>(
+      `/books/${bookId}/foreshadowings${query({ status: backendStatus as string | undefined })}`,
+    )
+    return raw.map(mapForeshadowing)
+  },
+  createForeshadowing: async (bookId: string, input: ForeshadowingInput) =>
+    mapForeshadowing(await post<BackendForeshadow>(`/books/${bookId}/foreshadowings`, toForeshadowingBody(input))),
+  updateForeshadowing: async (foreshadowingId: string, body: ForeshadowingPatch) =>
+    mapForeshadowing(
+      await patch<BackendForeshadow>(`/foreshadowings/${foreshadowingId}`, toForeshadowingBody(body)),
+    ),
+
+  getTimeline: async (bookId: string): Promise<TimelineEvent[]> =>
+    mapTimeline(await request<BackendTimelineGroup[]>(`/books/${bookId}/timeline`)),
+  query: async (bookId: string, question: string): Promise<QueryResponse> =>
+    mapQuery(await post<BackendQuery>(`/books/${bookId}/query`, { question })),
+}

@@ -1,0 +1,551 @@
+/**
+ * mock 实现：与真实后端同接口（MoJianApi），数据保存在内存里。
+ * 分析任务会模拟 pending → running → done 的过程，并把 issue 重新锚定到当前正文。
+ */
+import type {
+  AnalyzeJob,
+  Book,
+  Chapter,
+  ChapterSummary,
+  Character,
+  CharacterFact,
+  CharacterFactInput,
+  CharacterPatch,
+  CharacterRelation,
+  CharacterSummary,
+  CreateBookInput,
+  CreateChapterInput,
+  Foreshadowing,
+  ForeshadowingInput,
+  ForeshadowingPatch,
+  ForeshadowStatus,
+  Issue,
+  IssueStatus,
+  Job,
+  QueryResponse,
+  RelatedClue,
+  SaveContentResult,
+  Setting,
+  SettingInput,
+  TimelineEvent,
+} from '../../types/api'
+import type { MoJianApi } from '../api'
+import { countWords, delay } from '../../utils/format'
+import {
+  BOOK_ID,
+  SEED_CHAPTERS,
+  SEED_CHARACTERS,
+  SEED_FORESHADOWINGS,
+  SEED_ISSUES,
+  SEED_RELATIONS,
+  SEED_SETTINGS,
+  SEED_TIMELINE,
+  type SeedIssue,
+} from './data'
+
+interface MockState {
+  books: Book[]
+  chapters: Record<string, Chapter>
+  issues: Record<string, Issue[]>
+  characters: Character[]
+  settings: Setting[]
+  foreshadowings: Foreshadowing[]
+  timeline: TimelineEvent[]
+}
+
+interface MockJob {
+  chapterId: string
+  createdAt: number
+  applied: boolean
+}
+
+const JOB_PENDING_MS = 400
+const JOB_TOTAL_MS = 2400
+
+let idCounter = 0
+function createId(prefix: string): string {
+  idCounter += 1
+  return `${prefix}-${Date.now().toString(36)}-${idCounter}`
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value)
+}
+
+function findExcerpt(content: string, excerpt: string): { start_offset: number; end_offset: number } | undefined {
+  const start = content.indexOf(excerpt)
+  return start >= 0 ? { start_offset: start, end_offset: start + excerpt.length } : undefined
+}
+
+function withOffsets<T extends { chapter_id: string; excerpt: string; start_offset?: number; end_offset?: number }>(
+  item: T,
+  chapters: Record<string, Chapter>,
+): T {
+  if (item.start_offset !== undefined && item.end_offset !== undefined) return item
+  const range = findExcerpt(chapters[item.chapter_id]?.content ?? '', item.excerpt)
+  return range ? { ...item, ...range } : item
+}
+
+function anchorSeed(seed: SeedIssue, content: string, status: IssueStatus): Issue | null {
+  const range = findExcerpt(content, seed.excerpt)
+  if (!range) return null
+  return {
+    id: seed.id,
+    chapter_id: seed.chapter_id,
+    type: seed.type,
+    severity: seed.severity,
+    start_offset: range.start_offset,
+    end_offset: range.end_offset,
+    excerpt: seed.excerpt,
+    message: seed.message,
+    evidence: seed.evidence,
+    status,
+  }
+}
+
+const NGRAM_LENGTH = 6
+const SOLID_TEXT = /^[\u4e00-\u9fa5A-Za-z0-9]+$/
+
+/** 为没有预置 issue 的章节（如新建章节）推导重复表达提示，最多 3 条 */
+function deriveRepetitionIssues(chapterId: string, content: string, previous: Map<string, Issue>): Issue[] {
+  const occurrences = new Map<string, number[]>()
+  for (let i = 0; i + NGRAM_LENGTH <= content.length; i += 1) {
+    const gram = content.slice(i, i + NGRAM_LENGTH)
+    if (!SOLID_TEXT.test(gram)) continue
+    const positions = occurrences.get(gram)
+    if (positions) positions.push(i)
+    else occurrences.set(gram, [i])
+  }
+
+  const candidates = [...occurrences.entries()]
+    .filter(([, positions]) => positions.length >= 2)
+    .sort((a, b) => b[1].length - a[1].length || a[1][0] - b[1][0])
+
+  const chosen: { gram: string; positions: number[] }[] = []
+  for (const [gram, positions] of candidates) {
+    if (chosen.length >= 3) break
+    const overlaps = chosen.some(
+      (item) =>
+        item.gram.includes(gram) ||
+        gram.includes(item.gram) ||
+        item.positions.some((p) => positions.some((q) => Math.abs(p - q) < NGRAM_LENGTH)),
+    )
+    if (overlaps) continue
+    chosen.push({ gram, positions })
+  }
+
+  return chosen.map(({ gram, positions }) => {
+    const id = `derived-${chapterId}-${gram}`
+    const start = positions[0]
+    return {
+      id,
+      chapter_id: chapterId,
+      type: 'repetition',
+      severity: 'low',
+      start_offset: start,
+      end_offset: start + gram.length,
+      excerpt: gram,
+      message: `「${gram}」在本章出现了 ${positions.length} 次，建议变换表达。`,
+      evidence: [],
+      status: previous.get(id)?.status ?? 'open',
+    }
+  })
+}
+
+const STOP_CHARS = new Set(
+  '的了是在我你他她它吗呢么吧和与或就都也还又很更最被把让给对从到为以之其这那有没不要会能可想说知道什么怎么哪为什么如果因为所以但而却只才刚正曾将要已'.split(''),
+)
+
+/** 问答检索用词：拉丁词整体保留，中文切成二元组并过滤虚词 */
+function extractTerms(question: string): string[] {
+  const terms = new Set<string>()
+  for (const word of question.match(/[A-Za-z0-9]{2,}/g) ?? []) terms.add(word.toLowerCase())
+  for (const run of question.match(/[\u4e00-\u9fa5]+/g) ?? []) {
+    if (run.length <= 2) {
+      terms.add(run)
+      continue
+    }
+    for (let i = 0; i + 2 <= run.length; i += 1) {
+      const gram = run.slice(i, i + 2)
+      if (![...gram].some((char) => STOP_CHARS.has(char))) terms.add(gram)
+    }
+  }
+  return [...terms]
+}
+
+function splitSentences(content: string): { start: number; end: number; text: string }[] {
+  const sentences: { start: number; end: number; text: string }[] = []
+  const pattern = /[^。！？!?\n]+[。！？!?]?/g
+  let match = pattern.exec(content)
+  while (match) {
+    const text = match[0].trim()
+    if (text) {
+      const lead = match[0].indexOf(text)
+      sentences.push({ start: match.index + lead, end: match.index + lead + text.length, text })
+    }
+    match = pattern.exec(content)
+  }
+  return sentences
+}
+
+function createInitialState(): MockState {
+  const now = new Date().toISOString()
+  const chapters: Record<string, Chapter> = {}
+  for (const seed of SEED_CHAPTERS) {
+    chapters[seed.id] = {
+      id: seed.id,
+      book_id: BOOK_ID,
+      title: seed.title,
+      sort_order: seed.sort_order,
+      content: seed.content,
+      word_count: countWords(seed.content),
+      updated_at: now,
+    }
+  }
+
+  const issues: Record<string, Issue[]> = {}
+  for (const seed of SEED_ISSUES) {
+    const issue = anchorSeed(seed, chapters[seed.chapter_id]?.content ?? '', 'open')
+    if (!issue) continue
+    issues[seed.chapter_id] = [...(issues[seed.chapter_id] ?? []), issue]
+  }
+
+  const characters: Character[] = SEED_CHARACTERS.map((seed) => ({
+    id: seed.id,
+    book_id: BOOK_ID,
+    name: seed.name,
+    aliases: seed.aliases,
+    role: seed.role,
+    description: seed.description,
+    appearance_chapter_ids: seed.appearance_chapter_ids,
+    facts: seed.facts.map((fact) => ({ ...fact, character_id: seed.id })),
+    relations: SEED_RELATIONS.filter(
+      (relation) => relation.from_character_id === seed.id || relation.to_character_id === seed.id,
+    ),
+  }))
+
+  const foreshadowings: Foreshadowing[] = SEED_FORESHADOWINGS.map((seed) => ({
+    id: seed.id,
+    book_id: BOOK_ID,
+    title: seed.title,
+    status: seed.status,
+    planted_chapter_id: seed.planted_chapter_id,
+    planted_excerpt: seed.planted_excerpt,
+    planned_payoff: seed.planned_payoff,
+    related_clues: seed.related_clues.map((clue) => withOffsets(clue, chapters)),
+    created_at: now,
+    updated_at: now,
+  }))
+
+  const timeline: TimelineEvent[] = SEED_TIMELINE.map((seed) => {
+    const located: RelatedClue = withOffsets({ chapter_id: seed.chapter_id, excerpt: seed.excerpt ?? '' }, chapters)
+    return {
+      id: seed.id,
+      book_id: BOOK_ID,
+      chapter_id: seed.chapter_id,
+      title: seed.title,
+      description: seed.description,
+      story_time: seed.story_time,
+      order: seed.order,
+      issue_id: seed.issue_id,
+      excerpt: seed.excerpt,
+      start_offset: located.start_offset,
+      end_offset: located.end_offset,
+    }
+  })
+
+  const settings: Setting[] = SEED_SETTINGS.map((seed) => ({ ...seed, book_id: BOOK_ID }))
+
+  return {
+    books: [{ id: BOOK_ID, title: '雾港来信', created_at: now, updated_at: now }],
+    chapters,
+    issues,
+    characters,
+    settings,
+    foreshadowings,
+    timeline,
+  }
+}
+
+const state = createInitialState()
+const jobs = new Map<string, MockJob>()
+
+function requireChapter(chapterId: string): Chapter {
+  const chapter = state.chapters[chapterId]
+  if (!chapter) throw new Error(`章节不存在：${chapterId}`)
+  return chapter
+}
+
+function toSummary(chapter: Chapter): ChapterSummary {
+  const { content: _content, ...summary } = chapter
+  return summary
+}
+
+function sortedChapters(bookId: string): Chapter[] {
+  return Object.values(state.chapters)
+    .filter((chapter) => chapter.book_id === bookId)
+    .sort((a, b) => a.sort_order - b.sort_order)
+}
+
+/** 分析完成时把 issue 重新锚定到当前正文，并保留用户已经处理过的状态 */
+function applyAnalysis(chapterId: string): void {
+  const chapter = state.chapters[chapterId]
+  if (!chapter) return
+  const previous = new Map((state.issues[chapterId] ?? []).map((issue) => [issue.id, issue]))
+  const seeds = SEED_ISSUES.filter((seed) => seed.chapter_id === chapterId)
+
+  const next: Issue[] = []
+  for (const seed of seeds) {
+    const issue = anchorSeed(seed, chapter.content, previous.get(seed.id)?.status ?? 'open')
+    if (issue) next.push(issue)
+  }
+  if (seeds.length === 0) next.push(...deriveRepetitionIssues(chapterId, chapter.content, previous))
+
+  state.issues[chapterId] = next
+}
+
+export const mockApi: MoJianApi = {
+  async listBooks() {
+    await delay(120)
+    return clone(state.books)
+  },
+
+  async createBook(input: CreateBookInput) {
+    await delay(120)
+    const now = new Date().toISOString()
+    const book: Book = { id: createId('book'), title: input.title, created_at: now, updated_at: now }
+    state.books.push(book)
+    return clone(book)
+  },
+
+  async listChapters(bookId: string) {
+    await delay(120)
+    return clone(sortedChapters(bookId).map(toSummary))
+  },
+
+  async createChapter(bookId: string, input: CreateChapterInput) {
+    await delay(150)
+    const now = new Date().toISOString()
+    const chapter: Chapter = {
+      id: createId('ch'),
+      book_id: bookId,
+      title: input.title,
+      sort_order: input.sort_order,
+      content: '',
+      word_count: 0,
+      updated_at: now,
+    }
+    state.chapters[chapter.id] = chapter
+    state.issues[chapter.id] = []
+    return clone(toSummary(chapter))
+  },
+
+  async getChapter(chapterId: string) {
+    await delay(120)
+    return clone(requireChapter(chapterId))
+  },
+
+  async saveChapterContent(chapterId: string, content: string): Promise<SaveContentResult> {
+    await delay(260)
+    const chapter = requireChapter(chapterId)
+    const savedAt = new Date().toISOString()
+    chapter.content = content
+    chapter.word_count = countWords(content)
+    chapter.updated_at = savedAt
+    return { word_count: chapter.word_count, saved_at: savedAt }
+  },
+
+  async analyzeChapter(chapterId: string): Promise<AnalyzeJob> {
+    await delay(150)
+    requireChapter(chapterId)
+    const jobId = createId('job')
+    jobs.set(jobId, { chapterId, createdAt: Date.now(), applied: false })
+    return { job_id: jobId }
+  },
+
+  async getJob(jobId: string): Promise<Job> {
+    await delay(80)
+    const job = jobs.get(jobId)
+    if (!job) throw new Error(`任务不存在：${jobId}`)
+    const elapsed = Date.now() - job.createdAt
+    if (elapsed < JOB_PENDING_MS) return { status: 'pending', progress: 0 }
+    if (elapsed < JOB_TOTAL_MS) {
+      const progress = Math.min(95, Math.round(20 + (elapsed - JOB_PENDING_MS) / 22))
+      return { status: 'running', progress, message: '正在比对人物事实与时间线' }
+    }
+    if (!job.applied) {
+      applyAnalysis(job.chapterId)
+      job.applied = true
+    }
+    return { status: 'done', progress: 100 }
+  },
+
+  async listIssues(chapterId: string) {
+    await delay(120)
+    return clone(state.issues[chapterId] ?? [])
+  },
+
+  async updateIssueStatus(issueId: string, status: IssueStatus) {
+    await delay(120)
+    for (const issues of Object.values(state.issues)) {
+      const issue = issues.find((item) => item.id === issueId)
+      if (issue) {
+        issue.status = status
+        return clone(issue)
+      }
+    }
+    throw new Error(`问题不存在：${issueId}`)
+  },
+
+  async listCharacters(bookId: string): Promise<CharacterSummary[]> {
+    await delay(140)
+    return clone(
+      state.characters
+        .filter((character) => character.book_id === bookId)
+        .map(({ facts: _facts, relations: _relations, ...summary }) => summary),
+    )
+  },
+
+  async getCharacter(characterId: string) {
+    await delay(140)
+    const character = state.characters.find((item) => item.id === characterId)
+    if (!character) throw new Error(`人物不存在：${characterId}`)
+    return clone(character)
+  },
+
+  async listRelations(bookId: string): Promise<CharacterRelation[]> {
+    await delay(120)
+    return clone(SEED_RELATIONS.filter((relation) => relation.book_id === bookId))
+  },
+
+  async getCharacterFacts(characterId: string, asOfChapter: number) {    await delay(140)
+    const character = state.characters.find((item) => item.id === characterId)
+    if (!character) throw new Error(`人物不存在：${characterId}`)
+    return clone(
+      character.facts.filter(
+        (fact) =>
+          fact.valid_from_chapter <= asOfChapter &&
+          (fact.valid_to_chapter === null || fact.valid_to_chapter >= asOfChapter),
+      ),
+    )
+  },
+
+  async updateCharacter(characterId: string, patch: CharacterPatch) {
+    await delay(140)
+    const character = state.characters.find((item) => item.id === characterId)
+    if (!character) throw new Error(`人物不存在：${characterId}`)
+    Object.assign(character, patch)
+    return clone(character)
+  },
+
+  async addCharacterFact(characterId: string, input: CharacterFactInput) {
+    await delay(140)
+    const character = state.characters.find((item) => item.id === characterId)
+    if (!character) throw new Error(`人物不存在：${characterId}`)
+    const fact: CharacterFact = {
+      id: createId('fact'),
+      character_id: characterId,
+      attribute: input.attribute,
+      value: input.value,
+      valid_from_chapter: input.valid_from_chapter,
+      valid_to_chapter: input.valid_to_chapter ?? null,
+      source_chapter_id: sortedChapters(character.book_id)[input.valid_from_chapter - 1]?.id ?? '',
+    }
+    character.facts.push(fact)
+    return clone(fact)
+  },
+
+  async listSettings(bookId: string) {
+    await delay(140)
+    return clone(state.settings.filter((setting) => setting.book_id === bookId))
+  },
+
+  async createSetting(bookId: string, input: SettingInput) {
+    await delay(140)
+    const setting: Setting = { id: createId('setting'), book_id: bookId, ...input }
+    state.settings.push(setting)
+    return clone(setting)
+  },
+
+  async listForeshadowings(bookId: string, status?: ForeshadowStatus) {
+    await delay(140)
+    return clone(
+      state.foreshadowings.filter(
+        (item) => item.book_id === bookId && (status === undefined || item.status === status),
+      ),
+    )
+  },
+
+  async createForeshadowing(bookId: string, input: ForeshadowingInput) {
+    await delay(140)
+    const now = new Date().toISOString()
+    const foreshadowing: Foreshadowing = {
+      id: createId('fs'),
+      book_id: bookId,
+      title: input.title,
+      status: input.status ?? 'open',
+      planted_chapter_id: input.planted_chapter_id,
+      planted_excerpt: input.planted_excerpt ?? '',
+      planned_payoff: input.planned_payoff ?? '',
+      related_clues: (input.related_clues ?? []).map((clue) => withOffsets(clue, state.chapters)),
+      created_at: now,
+      updated_at: now,
+    }
+    state.foreshadowings.push(foreshadowing)
+    return clone(foreshadowing)
+  },
+
+  async updateForeshadowing(foreshadowingId: string, patch: ForeshadowingPatch) {
+    await delay(140)
+    const foreshadowing = state.foreshadowings.find((item) => item.id === foreshadowingId)
+    if (!foreshadowing) throw new Error(`伏笔不存在：${foreshadowingId}`)
+    const { related_clues: clues, ...rest } = patch
+    Object.assign(foreshadowing, rest)
+    if (clues) foreshadowing.related_clues = clues.map((clue) => withOffsets(clue, state.chapters))
+    foreshadowing.updated_at = new Date().toISOString()
+    return clone(foreshadowing)
+  },
+
+  async getTimeline(bookId: string) {
+    await delay(140)
+    const order = new Map(sortedChapters(bookId).map((chapter, index) => [chapter.id, index]))
+    return clone(
+      state.timeline
+        .filter((event) => event.book_id === bookId)
+        .sort((a, b) => (order.get(a.chapter_id) ?? 0) - (order.get(b.chapter_id) ?? 0) || a.order - b.order),
+    )
+  },
+
+  async query(bookId: string, question: string): Promise<QueryResponse> {
+    await delay(700)
+    const terms = extractTerms(question)
+    const hits: { chapter: Chapter; start: number; end: number; text: string; score: number }[] = []
+
+    for (const chapter of sortedChapters(bookId)) {
+      for (const sentence of splitSentences(chapter.content)) {
+        const score = terms.reduce((sum, term) => sum + (sentence.text.includes(term) ? 1 : 0), 0)
+        if (score > 0) hits.push({ chapter, ...sentence, score })
+      }
+    }
+
+    const top = hits
+      .sort((a, b) => b.score - a.score || a.chapter.sort_order - b.chapter.sort_order || a.start - b.start)
+      .slice(0, 3)
+      .sort((a, b) => a.chapter.sort_order - b.chapter.sort_order || a.start - b.start)
+
+    if (top.length === 0) {
+      return { answer: '在你目前的正文里，没有找到与这个问题直接相关的段落。', citations: [] }
+    }
+
+    const titles = [...new Set(top.map((hit) => hit.chapter.title))]
+    return {
+      answer: `根据你的正文，相关内容集中在${titles.join('、')}。下面是原文引用，我没有添加正文之外的情节。`,
+      citations: top.map((hit) => ({
+        chapter_id: hit.chapter.id,
+        start_offset: hit.start,
+        end_offset: hit.end,
+        excerpt: hit.text,
+      })),
+    }
+  },
+}
