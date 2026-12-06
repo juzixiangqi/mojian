@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from . import db
 from .jobs import job_queue
 from .plugins.manager import plugin_manager
-from .routers import analysis, content, knowledge, plugins, resources, snapshots
+from .routers import analysis, content, importer, knowledge, plugins, resources, snapshots
 from .utils import now_iso
 
 
@@ -58,6 +58,7 @@ async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONRespons
 
 
 app.include_router(content.router, prefix="/api")
+app.include_router(importer.router, prefix="/api")
 app.include_router(knowledge.router, prefix="/api")
 app.include_router(analysis.router, prefix="/api")
 app.include_router(resources.router, prefix="/api")

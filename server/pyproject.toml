@@ -13,6 +13,8 @@ dependencies = [
     "sqlite-vec>=0.1.9",
     "fastembed>=0.9.1",
     "pypinyin>=0.55.0",
+    "charset-normalizer>=3.5.3",
+    "python-multipart>=0.0.34",
 ]
 
 [dependency-groups]
