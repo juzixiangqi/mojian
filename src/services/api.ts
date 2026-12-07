@@ -33,6 +33,7 @@ import type {
   Issue,
   IssueStatus,
   Job,
+  MemoryContext,
   QueryResponse,
   ResourceBalance,
   ResumeJobResult,
@@ -92,6 +93,8 @@ export interface MoJianApi {
   // 时间线
   getTimeline(bookId: string): Promise<TimelineEvent[]>
   query(bookId: string, question: string): Promise<QueryResponse>
+  /** 当前章写作时会注入模型的分层记忆与预算；query 用于补充检索召回 */
+  getMemoryContext(bookId: string, chapterId: string, query?: string): Promise<MemoryContext>
 
   // 资源账本与章节状态
   listBookResources(bookId: string, asOfChapter?: number): Promise<ResourceBalance[]>

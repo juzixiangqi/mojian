@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from . import db
 from .jobs import job_queue
 from .plugins.manager import plugin_manager
-from .routers import analysis, content, importer, knowledge, plugins, resources, snapshots
+from .routers import analysis, content, importer, knowledge, memory, plugins, resources, snapshots
 from .services import import_jobs
 from .services.batch import BATCH_JOB_TYPE
 from .utils import now_iso
@@ -86,6 +86,7 @@ app.include_router(content.router, prefix="/api")
 app.include_router(importer.router, prefix="/api")
 app.include_router(knowledge.router, prefix="/api")
 app.include_router(analysis.router, prefix="/api")
+app.include_router(memory.router, prefix="/api")
 app.include_router(resources.router, prefix="/api")
 app.include_router(snapshots.router, prefix="/api")
 app.include_router(plugins.router, prefix="/api")

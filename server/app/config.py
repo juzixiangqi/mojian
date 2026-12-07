@@ -34,6 +34,24 @@ class RetrievalSettings:
 
 
 @dataclass
+class MemorySettings:
+    """分层记忆注入预算。中文场景按字符计，换算 token 仅用于展示。"""
+
+    total_chars: int = 12000
+    working_chars: int = 2400
+    facts_chars: int = 2600
+    settings_chars: int = 1800
+    foreshadow_chars: int = 1400
+    resources_chars: int = 800
+    summaries_chars: int = 2600
+    retrieval_chars: int = 3200
+    recent_summaries: int = 6
+    summary_chars: int = 300
+    max_retrieval: int = 6
+    chars_per_token: float = 1.5
+
+
+@dataclass
 class PluginsSettings:
     hook_timeouts: dict[str, float] = field(default_factory=dict)
     breaker_threshold: int = 3
@@ -50,6 +68,7 @@ class AppSettings:
     query_top_k: int = 8
     llm: LLMSettings = field(default_factory=LLMSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
+    memory: MemorySettings = field(default_factory=MemorySettings)
     plugins: PluginsSettings = field(default_factory=PluginsSettings)
 
 
@@ -72,6 +91,7 @@ def get_settings() -> AppSettings:
     app_raw = raw.get("app") or {}
     llm_raw = raw.get("llm") or {}
     retrieval_raw = raw.get("retrieval") or {}
+    memory_raw = raw.get("memory") or {}
     plugins_raw = raw.get("plugins") or {}
 
     llm = LLMSettings(
@@ -97,6 +117,21 @@ def get_settings() -> AppSettings:
         vector_max_distance=None if max_distance_raw is None else float(max_distance_raw),
     )
 
+    memory = MemorySettings(
+        total_chars=max(1000, int(memory_raw.get("total_chars", 12000))),
+        working_chars=max(200, int(memory_raw.get("working_chars", 2400))),
+        facts_chars=max(200, int(memory_raw.get("facts_chars", 2600))),
+        settings_chars=max(200, int(memory_raw.get("settings_chars", 1800))),
+        foreshadow_chars=max(200, int(memory_raw.get("foreshadow_chars", 1400))),
+        resources_chars=max(200, int(memory_raw.get("resources_chars", 800))),
+        summaries_chars=max(200, int(memory_raw.get("summaries_chars", 2600))),
+        retrieval_chars=max(200, int(memory_raw.get("retrieval_chars", 3200))),
+        recent_summaries=max(1, int(memory_raw.get("recent_summaries", 6))),
+        summary_chars=max(80, int(memory_raw.get("summary_chars", 300))),
+        max_retrieval=max(1, int(memory_raw.get("max_retrieval", 6))),
+        chars_per_token=max(0.5, float(memory_raw.get("chars_per_token", 1.5))),
+    )
+
     plugins = PluginsSettings(
         hook_timeouts={
             str(name): min(20.0, max(3.0, float(seconds)))
@@ -117,5 +152,6 @@ def get_settings() -> AppSettings:
         query_top_k=max(1, int(app_raw.get("query_top_k", 8))),
         llm=llm,
         retrieval=retrieval,
+        memory=memory,
         plugins=plugins,
     )
