@@ -70,10 +70,13 @@ export function BookCheckupDialog({
   open,
   bookId,
   onClose,
+  onOpenReport,
 }: {
   open: boolean
   bookId: string | null
   onClose: () => void
+  /** 关闭体检对话框并打开体检报告 */
+  onOpenReport?: () => void
 }) {
   const [phase, setPhase] = useState<Phase>('loading')
   const [candidates, setCandidates] = useState<AnalysisCandidates | null>(null)
@@ -86,6 +89,8 @@ export function BookCheckupDialog({
   const [starting, setStarting] = useState(false)
 
   const dialogRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const continueButtonRef = useRef<HTMLButtonElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const openRef = useRef(open)
@@ -216,6 +221,7 @@ export function BookCheckupDialog({
   useDialogFocus(open, dialogRef, () => {
     if (closeConfirm) {
       setCloseConfirm(false)
+      closeButtonRef.current?.focus()
       return
     }
     if (phase === 'running' || phase === 'canceling' || starting) {
@@ -225,6 +231,11 @@ export function BookCheckupDialog({
     reset()
     onCloseRef.current()
   })
+
+  // 关闭确认出现时把焦点移到「继续等待」，避免键盘用户停在已隐藏的关闭按钮上
+  useEffect(() => {
+    if (open && closeConfirm) continueButtonRef.current?.focus()
+  }, [open, closeConfirm])
 
   const requestClose = () => {
     if (phase === 'running' || phase === 'canceling' || starting) {
@@ -338,11 +349,16 @@ export function BookCheckupDialog({
   const finished = phase === 'finished'
   const cancelled = job?.status === 'canceled'
   const failed = job?.status === 'error'
+  const failedChapters = result?.failed ?? progress?.failed ?? 0
+  const partialFailure = !failed && !cancelled && failedChapters > 0
   const running = phase === 'running' || phase === 'canceling'
   const busy = running || starting
   const changedCount = candidates?.candidates ?? 0
   const selectableSelectedCount = candidates
     ? selectedChapterIds(candidates.chapters, selected, includeAnalyzed).length
+    : 0
+  const selectableCount = candidates
+    ? candidates.chapters.filter((chapter) => isSelectable(chapter, includeAnalyzed)).length
     : 0
 
   return (
@@ -361,6 +377,7 @@ export function BookCheckupDialog({
             全书体检
           </h2>
           <button
+            ref={closeButtonRef}
             type="button"
             title="关闭"
             aria-label="关闭"
@@ -417,7 +434,8 @@ export function BookCheckupDialog({
                       <button
                         type="button"
                         onClick={selectAll}
-                        disabled={starting}
+                        disabled={starting || selectableCount === 0}
+                        title={selectableCount === 0 ? '当前没有可分析的章节' : undefined}
                         className="rounded-md border border-border px-2 py-1 text-[12px] text-ink hover:bg-hover disabled:opacity-40"
                       >
                         全选
@@ -425,7 +443,8 @@ export function BookCheckupDialog({
                       <button
                         type="button"
                         onClick={() => setSelected(new Set())}
-                        disabled={starting}
+                        disabled={starting || selected.size === 0}
+                        title={selected.size === 0 ? '还没有选中章节' : undefined}
                         className="rounded-md border border-border px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
                       >
                         全不选
@@ -522,8 +541,12 @@ export function BookCheckupDialog({
           ) : null}
 
           {finished && job ? (
-            <div className="space-y-3">
-              <p className={`flex items-center gap-1.5 text-[13px] ${failed ? 'text-error' : 'text-ink'}`}>
+            <div className="space-y-3" aria-live="polite">
+              <p
+                className={`flex items-center gap-1.5 text-[13px] ${
+                  failed ? 'text-error' : partialFailure ? 'text-warning' : 'text-ink'
+                }`}
+              >
                 {cancelled ? (
                   <>
                     <AlertTriangle className="h-4 w-4 text-warning" />
@@ -534,6 +557,11 @@ export function BookCheckupDialog({
                     <AlertTriangle className="h-4 w-4 text-error" />
                     体检失败
                   </>
+                ) : partialFailure ? (
+                  <>
+                    <AlertTriangle className="h-4 w-4 text-warning" />
+                    体检完成，但有 {failedChapters} 章失败
+                  </>
                 ) : (
                   <>
                     <CheckCircle2 className="h-4 w-4 text-ink" />
@@ -541,7 +569,26 @@ export function BookCheckupDialog({
                   </>
                 )}
               </p>
-              {!failed ? (
+              {failed ? (
+                <p className="text-[12px] text-muted">
+                  已处理{' '}
+                  <span className="font-mono text-ink">
+                    {progress?.completed ?? result?.completed ?? 0} / {progress?.total ?? result?.total ?? 0}
+                  </span>{' '}
+                  章 · 失败{' '}
+                  <span
+                    className={
+                      (progress?.failed ?? result?.failed ?? 0) > 0
+                        ? 'font-mono text-error'
+                        : 'font-mono text-ink'
+                    }
+                  >
+                    {progress?.failed ?? result?.failed ?? 0}
+                  </span>{' '}
+                  · 已发现问题{' '}
+                  <span className="font-mono text-ink">{progress?.issues_found ?? result?.issues_found ?? 0}</span>
+                </p>
+              ) : (
                 <p className="text-[12px] text-muted">
                   完成 <span className="font-mono text-ink">{result?.completed ?? progress?.completed ?? 0}</span> ·
                   失败{' '}
@@ -551,7 +598,7 @@ export function BookCheckupDialog({
                   · 发现问题 <span className="font-mono text-ink">{result?.issues_found ?? 0}</span> · 耗时{' '}
                   <span className="font-mono text-ink">{result?.elapsed_seconds ?? 0}</span> 秒
                 </p>
-              ) : null}
+              )}
               {job.message && job.status !== 'done' ? (
                 <p className={`text-[12px] leading-relaxed ${failed ? 'text-error' : 'text-warning'}`}>
                   {job.message}
@@ -575,7 +622,7 @@ export function BookCheckupDialog({
           ) : null}
 
           {finished && !job ? (
-            <div className="space-y-3">
+            <div className="space-y-3" role="alert">
               <p className="text-[12px] leading-relaxed text-error">{error ?? '任务状态读取失败'}</p>
               <p className="text-[12px] leading-relaxed text-muted">
                 后台任务可能仍在运行，可以重试读取；也可以稍后重新打开对话框继续查看。
@@ -608,8 +655,12 @@ export function BookCheckupDialog({
               </p>
               <div className="flex items-center gap-2">
                 <button
+                  ref={continueButtonRef}
                   type="button"
-                  onClick={() => setCloseConfirm(false)}
+                  onClick={() => {
+                    setCloseConfirm(false)
+                    closeButtonRef.current?.focus()
+                  }}
                   className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink hover:bg-hover"
                 >
                   继续等待
@@ -634,10 +685,17 @@ export function BookCheckupDialog({
                   正在启动批量任务
                 </p>
               ) : phase === 'select' ? (
-                <p className="text-[12px] text-muted">
-                  已选 <span className="font-mono text-ink">{selectableSelectedCount}</span> 章 · 预计 LLM 调用约{' '}
-                  <span className="font-mono text-ink">{estimateCalls(selectableSelectedCount)}</span> 次
-                </p>
+                selectableCount === 0 ? (
+                  <p className="text-[12px] text-muted">
+                    {includeAnalyzed ? '没有可分析的章节' : '没有可分析的章节，打开「包含已分析章节」后可重跑'}
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-muted">
+                    已选 <span className="font-mono text-ink">{selectableSelectedCount}</span> /{' '}
+                    <span className="font-mono text-ink">{selectableCount}</span> 章 · 预计 LLM 调用约{' '}
+                    <span className="font-mono text-ink">{estimateCalls(selectableSelectedCount)}</span> 次
+                  </p>
+                )
               ) : running ? (
                 <p className="flex items-center gap-1.5 text-[12px] text-muted">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -697,6 +755,18 @@ export function BookCheckupDialog({
                     >
                       再体检一次
                     </button>
+                    {onOpenReport ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          reset()
+                          onOpenReport()
+                        }}
+                        className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink hover:bg-hover"
+                      >
+                        查看报告
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={requestClose}

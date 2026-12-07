@@ -379,7 +379,9 @@ export function CheckupReportDialog({
 
               {!emptyBook ? (
                 <section>
-                  <h3 className="text-[12px] text-muted">全书重点问题</h3>
+                  <h3 className="text-[12px] text-muted">
+                    全书重点问题（显示 <span className="font-mono">{bookIssues.length}</span> 条）
+                  </h3>
                   {bookIssues.length === 0 ? (
                     <p className="mt-2 text-[12px] text-muted">没有符合筛选条件的问题。</p>
                   ) : (
@@ -394,7 +396,9 @@ export function CheckupReportDialog({
 
               {totalChapters > 0 ? (
                 <section>
-                  <h3 className="text-[12px] text-muted">章节</h3>
+                  <h3 className="text-[12px] text-muted">
+                    章节（显示 <span className="font-mono">{chapters.length}</span> 章）
+                  </h3>
                   {chapters.length === 0 ? (
                     <p className="mt-2 text-[12px] text-muted">没有符合筛选条件的章节。</p>
                   ) : (
@@ -470,6 +474,10 @@ export function CheckupReportDialog({
                               renderIssue(issue, chapter.chapter_id, false),
                             )}
                           </ul>
+                        ) : chapter.open_issues > 0 ? (
+                          <p className="border-t border-border px-3 py-2 text-[12px] text-muted">
+                            {hasActiveFilters(filters) ? '当前筛选下没有匹配的问题' : '本章暂无可展示的问题'}
+                          </p>
                         ) : null}
                       </li>
                     ))}
