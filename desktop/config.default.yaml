@@ -1,0 +1,31 @@
+# 墨鉴桌面版默认配置。
+# 首次启动会复制到用户数据目录；可在菜单「文件 → 打开数据目录」中修改。
+# base_url 需指向兼容 /chat/completions 的根路径，例如：
+#   DeepSeek  https://api.deepseek.com/v1
+#   智谱      https://open.bigmodel.cn/api/paas/v4
+#   ollama    http://127.0.0.1:11434/v1
+app:
+  db_path: data/moJian.db
+  host: 127.0.0.1
+  port: 8600
+  max_chunk_chars: 500
+  chunk_overlap: 50
+  query_top_k: 8
+
+llm:
+  base_url: https://api.deepseek.com
+  api_key: ""
+  model: deepseek-chat
+  temperature: 0.2
+  timeout: 120
+  max_concurrency: 3
+  json_mode: true
+
+retrieval:
+  vector_enabled: true
+  embedding_model: BAAI/bge-small-zh-v1.5
+  fts_top_k: 12
+  vector_top_k: 12
+  rrf_k: 60
+  max_chunks_per_chapter: 3
+  vector_max_distance: 1.2
