@@ -29,11 +29,14 @@ import type {
   ForeshadowStatus,
   ImportPreview,
   ImportResult,
+  ImportJob,
+  ImportJobStart,
   Issue,
   IssueStatus,
   Job,
   QueryResponse,
   ResourceBalance,
+  ResumeJobResult,
   SaveContentResult,
   Setting,
   SettingInput,
@@ -56,6 +59,8 @@ import {
   mapForeshadowing,
   mapImportPreview,
   mapImportResult,
+  mapImportJob,
+  mapImportJobStart,
   mapIssue,
   mapJob,
   mapQuery,
@@ -75,6 +80,7 @@ import {
   type BackendFact,
   type BackendForeshadow,
   type BackendImportPreview,
+  type BackendImportJobStart,
   type BackendImportResult,
   type BackendIssue,
   type BackendJob,
@@ -278,6 +284,24 @@ export const httpApi: MoJianApi = {
     if (!response.ok) throw new Error(await toErrorMessage(response))
     return mapImportResult((await response.json()) as BackendImportResult)
   },
+  startImportJob: async (
+    file: File,
+    input: { title?: string; split: 'auto' | 'single'; encoding?: string },
+  ): Promise<ImportJobStart> => {
+    const form = new FormData()
+    form.append('file', file)
+    const title = input.title?.trim()
+    if (title) form.append('title', title)
+    form.append('split', input.split)
+    if (input.encoding) form.append('encoding', input.encoding)
+    const response = await fetch(`${base}/import/jobs`, { method: 'POST', body: form })
+    if (!response.ok) throw new Error(await toErrorMessage(response))
+    return mapImportJobStart((await response.json()) as BackendImportJobStart)
+  },
+  getImportJob: async (jobId: string): Promise<ImportJob> =>
+    mapImportJob(await request<BackendJob>(`/jobs/${jobId}`)),
+  resumeJob: async (jobId: string): Promise<ResumeJobResult> =>
+    post<ResumeJobResult>(`/jobs/${jobId}/resume`),
 
   getAnalysisCandidates: async (bookId: string): Promise<AnalysisCandidates> =>
     mapAnalysisCandidates(

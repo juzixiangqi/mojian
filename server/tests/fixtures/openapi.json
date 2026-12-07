@@ -94,6 +94,48 @@
         "title": "Body_preview_import_api_import_preview_post",
         "type": "object"
       },
+      "Body_start_import_job_api_import_jobs_post": {
+        "properties": {
+          "encoding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoding"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "split": {
+            "default": "auto",
+            "title": "Split",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_start_import_job_api_import_jobs_post",
+        "type": "object"
+      },
       "BookCreate": {
         "properties": {
           "title": {
@@ -2173,6 +2215,50 @@
         ]
       }
     },
+    "/api/import/jobs": {
+      "post": {
+        "description": "长篇小说走分批导入任务：立即返回 job_id，前端轮询进度，可取消/续跑。",
+        "operationId": "start_import_job_api_import_jobs_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_start_import_job_api_import_jobs_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Import Job Api Import Jobs Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Import Job",
+        "tags": [
+          "import"
+        ]
+      }
+    },
     "/api/import/preview": {
       "post": {
         "operationId": "preview_import_api_import_preview_post",
@@ -2353,6 +2439,51 @@
           }
         },
         "summary": "Cancel Job",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}/resume": {
+      "post": {
+        "description": "从中断处继续导入或批量分析：保留已完成章节与进度。",
+        "operationId": "resume_job_api_jobs__job_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resume Job Api Jobs  Job Id  Resume Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Job",
         "tags": [
           "analysis"
         ]

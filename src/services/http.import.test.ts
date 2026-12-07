@@ -108,4 +108,66 @@ describe('TXT 导入 API', () => {
 
     await expect(httpApi.previewImport(file())).rejects.toThrow('文件超过 10MB 上限')
   })
+
+  it('长篇小说走分批导入任务，返回 job_id 与总章数', async () => {
+    const fetchMock = stubFetch({
+      job_id: 12,
+      total: 1001,
+      encoding: 'utf-8',
+      suggested_title: '潮汐表',
+      warnings: [],
+    })
+
+    const started = await httpApi.startImportJob(file(), {
+      title: '潮汐表',
+      split: 'auto',
+    })
+
+    const { url, form } = lastRequest(fetchMock)
+    expect(url).toContain('/api/import/jobs')
+    expect(form.get('title')).toBe('潮汐表')
+    expect(form.get('split')).toBe('auto')
+    expect(started.job_id).toBe('12')
+    expect(started.total).toBe(1001)
+  })
+
+  it('轮询导入任务并把结果映射成导入结果', async () => {
+    stubFetch({
+      status: 'done',
+      progress: {
+        total: 1001,
+        completed: 1001,
+        failed: 0,
+        current_chapter_id: null,
+        current_chapter_title: null,
+        issues_found: 0,
+      },
+      message: '导入完成',
+      result: {
+        book_id: 12,
+        chapters_created: 1001,
+        total_chars: 6893479,
+        index_status: 'fts_only',
+        warnings: [],
+      },
+    })
+
+    const job = await httpApi.getImportJob('12')
+
+    expect(job.status).toBe('done')
+    expect(job.progress.completed).toBe(1001)
+    expect(job.result?.book_id).toBe('12')
+    expect(job.result?.chapters_created).toBe(1001)
+  })
+
+  it('中断后调用 resume 接口续跑', async () => {
+    const fetchMock = stubFetch({ status: 'queued' })
+
+    const result = await httpApi.resumeJob('12')
+
+    const { url, init } = lastRequest(fetchMock)
+    expect(url).toContain('/api/jobs/12/resume')
+    expect(init.method).toBe('POST')
+    expect(result.status).toBe('queued')
+  })
 })

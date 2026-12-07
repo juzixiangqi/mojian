@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import time
+
 import pytest
 
 from app import db
 from app.services import importer
+from app.utils import now_iso
 
 SAMPLE = (
     "第一章 初入雾港\n"
@@ -239,15 +244,106 @@ def test_duplicate_title_gets_suffix(client):
     assert titles == ["重名之书", "重名之书（2）"]
 
 
-def test_chapter_limit_returns_400(client):
-    text = "\n".join(
-        f"第{index}章 标题\n内容{index}" for index in range(1, importer.MAX_CHAPTERS + 2)
+def _many_chapters(count: int) -> str:
+    return "\n".join(
+        f"第{index}章 标题{index}\n内容{index}" for index in range(1, count + 1)
     )
-    data = text.encode("utf-8")
-    response = _preview(client, data)
-    assert response.status_code == 400
-    assert "章节数超过上限" in response.json()["detail"]
-    assert _import(client, data).status_code == 400
+
+
+def test_import_more_than_500_chapters(client):
+    """章数不再有硬上限，1000+ 章可通过预览与同步导入。"""
+    data = _many_chapters(1001).encode("utf-8")
+    preview = _preview(client, data)
+    assert preview.status_code == 200, preview.text
+    assert len(preview.json()["chapters"]) == 1001
+
+    response = _import(client, data)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["chapters_created"] == 1001
+    chapters = client.get(f"/api/books/{body['book_id']}/chapters").json()
+    assert len(chapters) == 1001
+
+
+def _wait_job(client, job_id: int, timeout: float = 60.0) -> dict:
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = client.get(f"/api/jobs/{job_id}").json()
+        if last["status"] in ("done", "error", "canceled"):
+            return last
+        time.sleep(0.05)
+    raise AssertionError(f"导入任务超时: {last}")
+
+
+def test_import_job_batches_many_chapters(client):
+    data = _many_chapters(1001).encode("utf-8")
+    response = client.post(
+        "/api/import/jobs",
+        files={"file": ("长篇.txt", data, "text/plain")},
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["total"] == 1001
+    assert body["job_id"]
+
+    job = _wait_job(client, body["job_id"])
+    assert job["status"] == "done", job
+    assert job["progress"]["completed"] == 1001
+    assert job["result"]["chapters_created"] == 1001
+    book_id = job["result"]["book_id"]
+    chapters = client.get(f"/api/books/{book_id}/chapters").json()
+    assert len(chapters) == 1001
+
+
+def test_import_job_resumes_from_existing_chapters(client, tmp_path):
+    """已有部分章节时从下一章继续，不重复插入。"""
+    from app import jobs
+
+    text = _many_chapters(5)
+    source = tmp_path / "续跑.txt"
+    source.write_text(text, encoding="utf-8")
+    chapters, _warnings = importer.split_chapters(text, fallback_title="续跑之书")
+    timestamp = now_iso()
+    with db.transaction() as conn:
+        book_id = conn.execute(
+            "INSERT INTO books(title, created_at, updated_at) VALUES(?,?,?)",
+            ("续跑之书", timestamp, timestamp),
+        ).lastrowid
+        importer.insert_chapter_range(conn, book_id, chapters, 0, 2, timestamp)
+
+    payload = {
+        "upload_path": str(source),
+        "filename": "续跑.txt",
+        "title": "续跑之书",
+        "split": "auto",
+        "encoding": "utf-8",
+        "book_id": book_id,
+        "total_chapters": 5,
+    }
+    job_id = db.execute(
+        """INSERT INTO jobs(type, target_id, status, progress, message, payload,
+                            progress_json, created_at, updated_at)
+           VALUES('import_txt', NULL, 'queued', 0, '排队中', ?, ?, ?, ?)""",
+        (
+            json.dumps(payload, ensure_ascii=False),
+            json.dumps({"total": 5, "completed": 2}, ensure_ascii=False),
+            timestamp,
+            timestamp,
+        ),
+    )
+    asyncio.run(jobs.job_queue._run_job(job_id))
+
+    row = db.query_one("SELECT status, result FROM jobs WHERE id = ?", (job_id,))
+    assert row["status"] == "done"
+    result = json.loads(row["result"])
+    assert result["book_id"] == book_id
+    assert result["chapters_created"] == 5
+    count = db.query_one(
+        "SELECT COUNT(*) AS total FROM chapters WHERE book_id = ?", (book_id,)
+    )["total"]
+    assert count == 5
+    assert not source.exists()
 
 
 def test_file_too_large_returns_400(client):
