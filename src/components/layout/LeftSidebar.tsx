@@ -125,7 +125,15 @@ export function LeftSidebar() {
       </div>
     </aside>
     <ImportTxtDialog open={importOpen} onClose={() => setImportOpen(false)} />
-    <BookCheckupDialog open={checkupOpen} bookId={book?.id ?? null} onClose={() => setCheckupOpen(false)} />
+    <BookCheckupDialog
+      open={checkupOpen}
+      bookId={book?.id ?? null}
+      onClose={() => setCheckupOpen(false)}
+      onOpenReport={() => {
+        setCheckupOpen(false)
+        setReportOpen(true)
+      }}
+    />
     <CheckupReportDialog
       open={reportOpen}
       bookId={book?.id ?? null}

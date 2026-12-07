@@ -11,6 +11,17 @@ export function isSelectable(chapter: AnalysisCandidateChapter, includeAnalyzed:
   return includeAnalyzed || chapter.content_changed
 }
 
+/** 按勾选与可选性生成请求章节 id，保持候选列表顺序并过滤不可选项 */
+export function selectedChapterIds(
+  chapters: AnalysisCandidateChapter[],
+  selected: Set<string>,
+  includeAnalyzed: boolean,
+): string[] {
+  return chapters
+    .filter((chapter) => selected.has(chapter.id) && isSelectable(chapter, includeAnalyzed))
+    .map((chapter) => chapter.id)
+}
+
 /** 每章约 3 次 LLM 调用（事实抽取 + 一致性校对 + 章节摘要） */
 export function estimateCalls(chapterCount: number): number {
   return Math.max(0, chapterCount) * 3
