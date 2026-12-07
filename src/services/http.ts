@@ -34,6 +34,7 @@ import type {
   Issue,
   IssueStatus,
   Job,
+  MemoryContext,
   QueryResponse,
   ResourceBalance,
   ResumeJobResult,
@@ -235,6 +236,14 @@ export const httpApi: MoJianApi = {
     mapTimeline(await request<BackendTimelineGroup[]>(`/books/${bookId}/timeline`)),
   query: async (bookId: string, question: string): Promise<QueryResponse> =>
     mapQuery(await post<BackendQuery>(`/books/${bookId}/query`, { question })),
+  getMemoryContext: async (
+    bookId: string,
+    chapterId: string,
+    queryText?: string,
+  ): Promise<MemoryContext> =>
+    request<MemoryContext>(
+      `/books/${bookId}/chapters/${chapterId}/memory-context${query({ query: queryText?.trim() || undefined })}`,
+    ),
 
   listBookResources: async (bookId: string, asOfChapter?: number): Promise<ResourceBalance[]> =>
     (
