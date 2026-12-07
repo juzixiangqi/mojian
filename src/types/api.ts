@@ -238,6 +238,14 @@ export interface SettingInput {
 /** PATCH /settings/{id} */
 export type SettingPatch = Partial<SettingInput>
 
+/** AI 整理出的设定草稿；只用于确认前预览，确认后才写入设定库 */
+export interface SettingDraft {
+  name: string
+  type: string
+  keys: string[]
+  content: string
+}
+
 /** 伏笔状态：未回收 | 推进中 | 已回收 | 已遗忘（假设） */
 export type ForeshadowStatus = 'open' | 'in_progress' | 'resolved' | 'forgotten'
 

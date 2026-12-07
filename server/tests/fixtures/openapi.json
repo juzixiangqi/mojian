@@ -538,6 +538,21 @@
         "title": "SettingCreate",
         "type": "object"
       },
+      "SettingOrganizeRequest": {
+        "properties": {
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "SettingOrganizeRequest",
+        "type": "object"
+      },
       "SettingPatch": {
         "properties": {
           "content": {
@@ -1441,6 +1456,61 @@
           }
         },
         "summary": "Create Setting",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/books/{book_id}/settings/organize": {
+      "post": {
+        "description": "把自由书写的设定草稿整理成分类条目；只返回候选，不直接落库。",
+        "operationId": "organize_book_settings_api_books__book_id__settings_organize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "book_id",
+            "required": true,
+            "schema": {
+              "title": "Book Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingOrganizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Organize Book Settings Api Books  Book Id  Settings Organize Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Organize Book Settings",
         "tags": [
           "knowledge"
         ]

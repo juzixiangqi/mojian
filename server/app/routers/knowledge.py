@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from .. import db
+from .. import db, llm
 from ..schemas import (
     CharacterPatch,
     FactCreate,
@@ -14,6 +14,7 @@ from ..schemas import (
     ForeshadowCreate,
     ForeshadowPatch,
     SettingCreate,
+    SettingOrganizeRequest,
     SettingPatch,
 )
 from ..serializers import (
@@ -26,9 +27,14 @@ from ..serializers import (
     setting_out,
     timeline_event_out,
 )
+from ..services.settings import organize_settings
 from ..utils import now_iso
 
 router = APIRouter(tags=["knowledge"])
+
+LLM_NOT_CONFIGURED_MESSAGE = (
+    "尚未配置模型服务，请在 server/config.yaml 填写 base_url / api_key / model"
+)
 
 FORESHADOW_STATUSES = {"planted", "advancing", "paid_off", "abandoned"}
 
@@ -355,6 +361,22 @@ def create_setting(book_id: int, payload: SettingCreate) -> dict:
         ),
     )
     return setting_out(db.query_one("SELECT * FROM settings WHERE id = ?", (setting_id,)))
+
+
+@router.post("/books/{book_id}/settings/organize")
+async def organize_book_settings(book_id: int, payload: SettingOrganizeRequest) -> dict:
+    """把自由书写的设定草稿整理成分类条目；只返回候选，不直接落库。"""
+    _get_book(book_id)
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="设定草稿不能为空")
+    if not llm.is_configured():
+        raise HTTPException(status_code=400, detail=LLM_NOT_CONFIGURED_MESSAGE)
+    try:
+        items = await organize_settings(text)
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=502, detail=f"整理设定失败：{exc}") from exc
+    return {"items": items}
 
 
 @router.patch("/settings/{setting_id}")

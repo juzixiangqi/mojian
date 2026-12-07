@@ -55,6 +55,10 @@ class SettingPatch(BaseModel):
     content: str | None = None
 
 
+class SettingOrganizeRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
 class ForeshadowCreate(BaseModel):
     title: str = Field(min_length=1)
     description: str = ""

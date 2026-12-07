@@ -1,6 +1,6 @@
 /** 伏笔 Tab：四列看板（未回收 / 推进中 / 已回收 / 已遗忘）+ 详情编辑 */
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Plus } from 'lucide-react'
+import { ArrowLeft, Check, Plus } from 'lucide-react'
 import { useBookStore } from '../../store/useBookStore'
 import { useForeshadowStore } from '../../store/useForeshadowStore'
 import { jumpToText } from '../../store/useJumpStore'
@@ -76,7 +76,7 @@ function Board({ items }: { items: Foreshadowing[] }) {
 
             <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
               {columnItems.map((item) => (
-                <li key={item.id}>
+                <li key={item.id} className="group relative">
                   <button
                     type="button"
                     draggable
@@ -90,7 +90,7 @@ function Board({ items }: { items: Foreshadowing[] }) {
                       setDragOverStatus(null)
                     }}
                     onClick={() => select(item.id)}
-                    className={`block w-full rounded-md border border-border bg-bg p-2.5 text-left hover:bg-hover ${
+                    className={`block w-full rounded-md border border-border bg-bg p-2.5 pr-8 text-left hover:bg-hover ${
                       item.id === justCreatedId ? 'ring-1 ring-foreshadow' : ''
                     }`}
                   >
@@ -100,6 +100,17 @@ function Board({ items }: { items: Foreshadowing[] }) {
                       {item.planted_chapter_id ? chapterTitle(chapters, item.planted_chapter_id) : '未指定章节'}
                     </p>
                   </button>
+                  {item.status === 'open' || item.status === 'in_progress' ? (
+                    <button
+                      type="button"
+                      title="标记为已回收"
+                      aria-label={`把「${item.title}」标记为已回收`}
+                      onClick={() => void update(item.id, { status: 'resolved' })}
+                      className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded text-muted opacity-0 hover:bg-hover hover:text-success focus-visible:opacity-100 group-hover:opacity-100"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
                 </li>
               ))}
               {columnItems.length === 0 ? (

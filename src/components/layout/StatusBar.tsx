@@ -21,6 +21,7 @@ export function StatusBar() {
   const setImmersive = useAppStore((state) => state.setImmersive)
   const setActiveTab = useAppStore((state) => state.setActiveTab)
   const setRightCollapsed = useAppStore((state) => state.setRightCollapsed)
+  const workspace = useAppStore((state) => state.workspace)
 
   const saveStatus = saveState?.status ?? 'idle'
   const saveText = (() => {
@@ -36,37 +37,44 @@ export function StatusBar() {
 
   return (
     <footer className="flex h-[28px] shrink-0 items-center justify-between border-t border-border bg-panel px-3 text-[12px] text-muted">
-      <div className="flex min-w-0 items-center gap-4">
-        <span className="font-mono">{wordCount} 字</span>
-        <span className={saveStatus === 'error' ? 'text-error' : saveStatus === 'conflict' ? 'text-warning' : undefined}>
-          {saveText}
-        </span>
-
-        {/* 保存成功但索引没重建：只做提示，不算失败 */}
-        {saveState?.reindexFailed ? <span className="text-warning">检索索引待重建</span> : null}
-
-        {analyzing ? <span>分析中…</span> : null}
-
-        {!analyzing && analysisError ? (
-          <span className="truncate text-error" title={analysisError}>
-            {analysisError}
+      {workspace === 'settings' ? (
+        <div className="flex min-w-0 items-center gap-4">
+          <span>设定集</span>
+          <span className="truncate">自由书写会先成为草稿，AI 整理后逐条确认才会写入设定库。</span>
+        </div>
+      ) : (
+        <div className="flex min-w-0 items-center gap-4">
+          <span className="font-mono">{wordCount} 字</span>
+          <span className={saveStatus === 'error' ? 'text-error' : saveStatus === 'conflict' ? 'text-warning' : undefined}>
+            {saveText}
           </span>
-        ) : null}
 
-        {!analyzing && unseenCount > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              setRightCollapsed(false)
-              setActiveTab('review')
-              if (chapterId) markSeen(chapterId)
-            }}
-            className="rounded px-1 text-ink underline decoration-border underline-offset-2 hover:decoration-ink"
-          >
-            {unseenCount} 项新发现
-          </button>
-        ) : null}
-      </div>
+          {/* 保存成功但索引没重建：只做提示，不算失败 */}
+          {saveState?.reindexFailed ? <span className="text-warning">检索索引待重建</span> : null}
+
+          {analyzing ? <span>分析中…</span> : null}
+
+          {!analyzing && analysisError ? (
+            <span className="truncate text-error" title={analysisError}>
+              {analysisError}
+            </span>
+          ) : null}
+
+          {!analyzing && unseenCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setRightCollapsed(false)
+                setActiveTab('review')
+                if (chapterId) markSeen(chapterId)
+              }}
+              className="rounded px-1 text-ink underline decoration-border underline-offset-2 hover:decoration-ink"
+            >
+              {unseenCount} 项新发现
+            </button>
+          ) : null}
+        </div>
+      )}
 
       <div className="flex shrink-0 items-center gap-1">
         <button

@@ -38,6 +38,7 @@ import type {
   ResumeJobResult,
   SaveContentResult,
   Setting,
+  SettingDraft,
   SettingInput,
   SettingPatch,
   TimelineEvent,
@@ -756,6 +757,123 @@ async function importBookImpl(
   }
 }
 
+const SETTING_TYPE_HINTS: { type: string; pattern: RegExp }[] = [
+  { type: 'faction', pattern: /势力|组织|门派|家族|帮派|军队|朝廷|王国|公会|商会/ },
+  { type: 'location', pattern: /地点|城市|城镇|港口|村庄|山川|岛|楼|塔|殿|街|巷|湖|河|海|域/ },
+  { type: 'item', pattern: /道具|物品|武器|法宝|剑|刀|枪|药|符|丹|钥匙|信物/ },
+  { type: 'system', pattern: /体系|规则|等级|制度|货币|修炼|法术|魔法|功法|历法/ },
+]
+
+function inferSettingType(text: string): string {
+  return SETTING_TYPE_HINTS.find((hint) => hint.pattern.test(text))?.type ?? 'other'
+}
+
+function parseSettingTypeLabel(label: string): string {
+  if (!label) return ''
+  if (/势力|组织|门派|家族|帮派|军队|朝廷|王国|公会|商会/.test(label)) return 'faction'
+  if (/地点|城市|城镇|港口|村庄|山川|岛|楼|塔|殿|街|巷|湖|河|海|域/.test(label)) return 'location'
+  if (/道具|物品|武器|法宝|剑|刀|枪|药|符|丹|钥匙|信物/.test(label)) return 'item'
+  if (/体系|规则|等级|制度|货币|修炼|法术|魔法|功法|历法/.test(label)) return 'system'
+  return 'other'
+}
+
+function cleanDraftLine(line: string): string {
+  return line
+    .trim()
+    .replace(/^[-*•·]\s*/, '')
+    .replace(/^\d+[.、)]\s*/, '')
+    .trim()
+}
+
+function isDraftHeading(line: string): boolean {
+  const cleaned = cleanDraftLine(line)
+  return /^(?:#{1,6}\s+|【.+?】|(势力|地点|道具|物品|体系|规则|人物|时间线|其他)[：:])/.test(cleaned)
+}
+
+/** 空行或新的分类标题都视为条目边界，兼容作者不空行直接往下写 */
+function splitDraftBlocks(text: string): string[] {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const blocks: string[] = []
+  let current: string[] = []
+
+  const flush = () => {
+    const block = current.join('\n').trim()
+    if (block) blocks.push(block)
+    current = []
+  }
+
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line) {
+      flush()
+      continue
+    }
+    if (isDraftHeading(line) && current.length > 0) flush()
+    current.push(line)
+  }
+  flush()
+  return blocks
+}
+
+/** mock 的「AI 整理」：按空行/分类标题分块、识别前缀，生成可确认的设定草稿 */
+function organizeSettingText(text: string): SettingDraft[] {
+  const blocks = splitDraftBlocks(text)
+
+  const items: SettingDraft[] = []
+  const seen = new Set<string>()
+
+  for (const block of blocks) {
+    const lines = block.split('\n').map(cleanDraftLine).filter(Boolean)
+    if (lines.length === 0) continue
+
+    let name = ''
+    let type = ''
+    let contentLines = lines.slice(1)
+    const first = lines[0]
+    const prefixed = first.match(
+      /^(?:#{1,6}\s*)?(?:【(.+?)】|(势力|地点|道具|物品|体系|规则|人物|时间线|其他)[：:]\s*)(.*)$/,
+    )
+
+    if (prefixed) {
+      type = parseSettingTypeLabel(prefixed[1] ?? prefixed[2] ?? '')
+      const rest = (prefixed[3] ?? '').trim()
+      const cut = rest.search(/[\s，,。；;]/)
+      if (cut > 0) {
+        name = rest.slice(0, cut).trim()
+        contentLines = [rest.slice(cut + 1).trim(), ...lines.slice(1)]
+      } else {
+        name = rest
+      }
+    } else if (/^#{1,6}\s+/.test(first)) {
+      name = first.replace(/^#{1,6}\s+/, '').trim()
+    } else {
+      const inline = first.match(/^([^：:]{1,20})[：:]\s*(.+)$/)
+      if (inline && inline[2]) {
+        name = inline[1].trim()
+        contentLines = [inline[2].trim(), ...lines.slice(1)]
+      } else {
+        name = first
+      }
+    }
+
+    name = name.replace(/[：:]\s*$/, '').trim()
+    if (!name) continue
+    if (name.length > 20) name = name.slice(0, 20)
+
+    let content = contentLines.filter(Boolean).join('\n').trim()
+    if (!content) content = block
+    if (!type) type = inferSettingType(`${name}\n${content}`)
+
+    const dedupe = name.replace(/\s+/g, '')
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    items.push({ name, type, keys: [name], content })
+    if (items.length >= 20) break
+  }
+
+  return items
+}
+
 export const mockApi: MoJianApi = {
   async listBooks() {
     await delay(120)
@@ -1065,6 +1183,12 @@ export const mockApi: MoJianApi = {
     const index = state.settings.findIndex((item) => item.id === settingId)
     if (index < 0) throw new Error(`设定不存在：${settingId}`)
     state.settings.splice(index, 1)
+  },
+
+  async organizeSettings(_bookId: string, text: string) {
+    await delay(600)
+    if (!text.trim()) throw new Error('设定草稿不能为空')
+    return organizeSettingText(text)
   },
 
   async listForeshadowings(bookId: string, status?: ForeshadowStatus) {
