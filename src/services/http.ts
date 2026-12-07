@@ -36,6 +36,7 @@ import type {
   ResourceBalance,
   SaveContentResult,
   Setting,
+  SettingDraft,
   SettingInput,
   SettingPatch,
   TimelineEvent,
@@ -62,6 +63,7 @@ import {
   mapRelation,
   mapResource,
   mapSetting,
+  mapSettingDraft,
   mapSnapshot,
   mapTimeline,
   toForeshadowingBody,
@@ -82,6 +84,7 @@ import {
   type BackendRelation,
   type BackendResource,
   type BackendSetting,
+  type BackendSettingDraft,
   type BackendSnapshot,
   type BackendTimelineGroup,
 } from './adapters'
@@ -208,6 +211,10 @@ export const httpApi: MoJianApi = {
     mapSetting(await patch<BackendSetting>(`/settings/${settingId}`, body)),
   deleteSetting: async (settingId: string): Promise<void> => {
     await request<void>(`/settings/${settingId}`, { method: 'DELETE' })
+  },
+  organizeSettings: async (bookId: string, text: string): Promise<SettingDraft[]> => {
+    const raw = await post<{ items: BackendSettingDraft[] }>(`/books/${bookId}/settings/organize`, { text })
+    return (raw.items ?? []).map(mapSettingDraft).filter((item) => item.name)
   },
 
   listForeshadowings: async (bookId: string, status?: ForeshadowStatus): Promise<Foreshadowing[]> => {

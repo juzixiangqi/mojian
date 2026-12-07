@@ -35,6 +35,7 @@ import type {
   ResourceBalance,
   SaveContentResult,
   Setting,
+  SettingDraft,
   SettingInput,
   SettingPatch,
   TimelineEvent,
@@ -79,6 +80,8 @@ export interface MoJianApi {
   createSetting(bookId: string, input: SettingInput): Promise<Setting>
   updateSetting(settingId: string, patch: SettingPatch): Promise<Setting>
   deleteSetting(settingId: string): Promise<void>
+  /** 把自由书写的设定草稿交给模型整理；只返回候选，不落库 */
+  organizeSettings(bookId: string, text: string): Promise<SettingDraft[]>
 
   // 伏笔
   listForeshadowings(bookId: string, status?: ForeshadowStatus): Promise<Foreshadowing[]>

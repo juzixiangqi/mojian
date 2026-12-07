@@ -22,6 +22,7 @@ import { useIssueStore } from '../../store/useIssueStore'
 import { useJumpStore } from '../../store/useJumpStore'
 import type { Issue } from '../../types/api'
 import { countWords, formatClock } from '../../utils/format'
+import { ForeshadowQuickCapture } from './ForeshadowQuickCapture'
 import { IssueCard } from './IssueCard'
 
 /** 停止输入 2 秒后自动保存 */
@@ -58,6 +59,7 @@ const extensions = [
 ]
 
 export function EditorPane() {
+  const bookId = useBookStore((state) => state.book?.id ?? null)
   const chapterId = useBookStore((state) => state.chapter?.id ?? null)
   const chapterTitle = useBookStore((state) => state.chapter?.title ?? '')
   const issues = useIssueStore((state) => (chapterId ? state.issuesByChapter[chapterId] : undefined))
@@ -233,14 +235,15 @@ export function EditorPane() {
   }
 
   return (
-    <div
-      ref={scrollRef}
-      className="relative h-full overflow-y-auto bg-bg px-8"
-      onMouseOver={handleMouseOver}
-      onMouseLeave={() => setHovered(null)}
-      onClick={handleClick}
-    >
-      {/* 冲突提示放在正文上方，不用弹窗，不抢焦点 */}
+    <div className="relative h-full bg-bg">
+      <div
+        ref={scrollRef}
+        className="h-full overflow-y-auto px-8"
+        onMouseOver={handleMouseOver}
+        onMouseLeave={() => setHovered(null)}
+        onClick={handleClick}
+      >
+        {/* 冲突提示放在正文上方，不用弹窗，不抢焦点 */}
       {activeConflict ? (
         <div
           role="status"
@@ -271,11 +274,14 @@ export function EditorPane() {
         </div>
       ) : null}
 
-      <div className="mx-auto w-full max-w-[720px] pt-14 pb-40">
-        <h1 className="mb-10 font-serif text-[24px] leading-snug text-ink">{chapterTitle}</h1>
-        <EditorContent editor={editor} />
+        <div className="mx-auto w-full max-w-[720px] pt-14 pb-40">
+          <h1 className="mb-10 font-serif text-[24px] leading-snug text-ink">{chapterTitle}</h1>
+          <EditorContent editor={editor} />
+        </div>
+        {hovered ? <IssueCard issue={hovered.issue} rect={hovered.rect} /> : null}
       </div>
-      {hovered ? <IssueCard issue={hovered.issue} rect={hovered.rect} /> : null}
+
+      <ForeshadowQuickCapture editor={editor} bookId={bookId} chapterId={chapterId} />
     </div>
   )
 }

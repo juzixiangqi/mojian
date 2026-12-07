@@ -1,6 +1,7 @@
 /** 左栏：书名、章节树、底部「新建章节」 */
 import { useEffect, useRef, useState } from 'react'
-import { ClipboardList, Plus, Stethoscope, Upload } from 'lucide-react'
+import { BookOpen, ClipboardList, Plus, Stethoscope, Upload } from 'lucide-react'
+import { useAppStore } from '../../store/useAppStore'
 import { useBookStore } from '../../store/useBookStore'
 import { BookCheckupDialog } from './BookCheckupDialog'
 import { CheckupReportDialog } from './CheckupReportDialog'
@@ -12,6 +13,8 @@ export function LeftSidebar() {
   const currentChapterId = useBookStore((state) => state.chapter?.id ?? null)
   const selectChapter = useBookStore((state) => state.selectChapter)
   const createChapter = useBookStore((state) => state.createChapter)
+  const workspace = useAppStore((state) => state.workspace)
+  const setWorkspace = useAppStore((state) => state.setWorkspace)
 
   const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
@@ -79,7 +82,10 @@ export function LeftSidebar() {
                 <button
                   type="button"
                   aria-current={active ? 'true' : undefined}
-                  onClick={() => void selectChapter(chapter.id)}
+                  onClick={() => {
+                    setWorkspace('write')
+                    void selectChapter(chapter.id)
+                  }}
                   className={`block w-full truncate rounded-md px-3 py-2 text-left text-[14px] ${
                     active ? 'bg-bg text-ink shadow-panel' : 'text-muted hover:bg-hover hover:text-ink'
                   }`}
@@ -113,14 +119,37 @@ export function LeftSidebar() {
             className="w-full rounded-md border border-border bg-bg px-3 py-2 text-[14px] text-ink outline-none focus:border-info"
           />
         ) : (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-[14px] text-muted hover:bg-hover hover:text-ink"
-          >
-            <Plus className="h-4 w-4" />
-            新建章节
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspace('write')
+                setCreating(true)
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-2 text-[14px] text-muted hover:bg-hover hover:text-ink"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              新建章节
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreating(false)
+                setTitle('')
+                setWorkspace(workspace === 'settings' ? 'write' : 'settings')
+              }}
+              aria-pressed={workspace === 'settings'}
+              title={workspace === 'settings' ? '返回写作' : '打开设定集'}
+              className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-[14px] ${
+                workspace === 'settings'
+                  ? 'bg-bg text-ink shadow-panel'
+                  : 'text-muted hover:bg-hover hover:text-ink'
+              }`}
+            >
+              <BookOpen className="h-4 w-4" />
+              设定
+            </button>
+          </div>
         )}
       </div>
     </aside>

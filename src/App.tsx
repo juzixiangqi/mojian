@@ -5,6 +5,7 @@ import { EditorPane } from './components/editor/EditorPane'
 import { LeftSidebar } from './components/layout/LeftSidebar'
 import { RightPanel } from './components/layout/RightPanel'
 import { StatusBar } from './components/layout/StatusBar'
+import { SettingsPage } from './components/settings/SettingsPage'
 import { useAppStore } from './store/useAppStore'
 import { useBookStore } from './store/useBookStore'
 
@@ -50,10 +51,17 @@ export default function App() {
   const book = useBookStore((state) => state.book)
   const immersive = useAppStore((state) => state.immersive)
   const setImmersive = useAppStore((state) => state.setImmersive)
+  const workspace = useAppStore((state) => state.workspace)
+  const setWorkspace = useAppStore((state) => state.setWorkspace)
 
   useEffect(() => {
     void init()
   }, [init])
+
+  /** 沉浸模式属于写作场景，进入时自动回到正文 */
+  useEffect(() => {
+    if (immersive) setWorkspace('write')
+  }, [immersive, setWorkspace])
 
   /** Ctrl+Shift+F 进入/退出沉浸模式，Esc 退出 */
   useEffect(() => {
@@ -84,9 +92,9 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         {immersive ? null : <LeftSidebar />}
         <main className="min-w-0 flex-1">
-          <EditorPane />
+          {immersive || workspace === 'write' ? <EditorPane /> : <SettingsPage />}
         </main>
-        {immersive ? null : <RightPanel />}
+        {immersive || workspace === 'settings' ? null : <RightPanel />}
       </div>
       <StatusBar />
     </div>

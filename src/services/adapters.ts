@@ -38,6 +38,7 @@ import type {
   QueryResponse,
   ResourceBalance,
   Setting,
+  SettingDraft,
   TimelineEvent,
   ImportPreview,
   ImportResult,
@@ -221,6 +222,13 @@ export interface BackendSetting {
   type: string
   keys: string[]
   content: string
+}
+
+export interface BackendSettingDraft {
+  name: string
+  type: string
+  keys?: string[]
+  content?: string
 }
 
 export interface BackendForeshadow {
@@ -635,6 +643,19 @@ export function mapSetting(raw: BackendSetting): Setting {
     name: raw.name,
     type: raw.type,
     keys: raw.keys ?? [],
+    content: raw.content ?? '',
+  }
+}
+
+const SETTING_DRAFT_TYPES = new Set(['faction', 'location', 'item', 'system', 'other'])
+
+/** AI 整理结果：非法类型回落到 other，空名称交给上层过滤 */
+export function mapSettingDraft(raw: BackendSettingDraft): SettingDraft {
+  const type = SETTING_DRAFT_TYPES.has(raw.type) ? raw.type : 'other'
+  return {
+    name: (raw.name ?? '').trim(),
+    type,
+    keys: Array.isArray(raw.keys) ? raw.keys.map((key) => String(key).trim()).filter(Boolean) : [],
     content: raw.content ?? '',
   }
 }

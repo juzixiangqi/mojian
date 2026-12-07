@@ -5,6 +5,8 @@ import { create } from 'zustand'
 export type CoreTabId = 'review' | 'characters' | 'foreshadow' | 'timeline' | 'qa'
 export type PanelTab = CoreTabId | (string & {})
 export type Theme = 'light' | 'dark'
+/** 主区域当前展示写作区还是独立设定页 */
+export type Workspace = 'write' | 'settings'
 
 const THEME_STORAGE_KEY = 'mojian.theme'
 
@@ -25,11 +27,13 @@ interface AppState {
   rightCollapsed: boolean
   activeTab: PanelTab
   immersive: boolean
+  workspace: Workspace
   setTheme: (theme: Theme) => void
   toggleTheme: () => void
   setRightCollapsed: (collapsed: boolean) => void
   setActiveTab: (tab: PanelTab) => void
   setImmersive: (immersive: boolean) => void
+  setWorkspace: (workspace: Workspace) => void
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -37,6 +41,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   rightCollapsed: false,
   activeTab: 'review',
   immersive: false,
+  workspace: 'write',
 
   setTheme: (theme) => {
     try {
@@ -52,4 +57,5 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRightCollapsed: (rightCollapsed) => set({ rightCollapsed }),
   setActiveTab: (activeTab) => set({ activeTab }),
   setImmersive: (immersive) => set({ immersive }),
+  setWorkspace: (workspace) => set({ workspace }),
 }))
