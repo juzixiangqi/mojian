@@ -28,6 +28,7 @@ import type {
   Issue,
   IssueStatus,
   Job,
+  MemoryContext,
   QueryResponse,
   RelatedClue,
   ResourceBalance,
@@ -1088,6 +1089,61 @@ export const mockApi: MoJianApi = {
         end_offset: hit.end,
         excerpt: hit.text,
       })),
+    }
+  },
+
+  async getMemoryContext(bookId: string, chapterId: string, queryText?: string): Promise<MemoryContext> {
+    await delay(160)
+    const chapter = requireChapter(chapterId)
+    if (chapter.book_id !== bookId) throw new Error('章节不存在')
+    const tail = chapter.content.slice(-600)
+    const layers = [
+      {
+        id: 'working',
+        label: '当前章工作记忆',
+        priority: 10,
+        chars: tail.length,
+        cap: 2400,
+        truncated: chapter.content.length > 600,
+        skipped: !tail,
+        text: `【当前章工作记忆】第${chapter.sort_order}章《${chapter.title}》\n${tail}`,
+      },
+      {
+        id: 'facts',
+        label: '长期事实',
+        priority: 20,
+        chars: 0,
+        cap: 2600,
+        truncated: false,
+        skipped: true,
+        text: '',
+      },
+      {
+        id: 'retrieval',
+        label: '检索召回',
+        priority: 70,
+        chars: 0,
+        cap: 3200,
+        truncated: false,
+        skipped: !queryText,
+        text: queryText ? `【检索召回（原文片段，按需使用）】\n[回忆1] ${queryText}` : '',
+      },
+    ]
+    const used = layers.reduce((sum, layer) => sum + layer.chars, 0)
+    return {
+      book_id: Number(bookId),
+      chapter_id: Number(chapterId),
+      chapter_sort_order: chapter.sort_order,
+      generated_at: new Date().toISOString(),
+      budget: {
+        total_chars: 12000,
+        used_chars: used,
+        remaining_chars: 12000 - used,
+        approx_tokens: Math.ceil(used / 1.5),
+        chars_per_token: 1.5,
+      },
+      layers,
+      prompt: layers.map((layer) => layer.text).filter(Boolean).join('\n\n'),
     }
   },
 

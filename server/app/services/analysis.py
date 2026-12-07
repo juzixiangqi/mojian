@@ -13,7 +13,7 @@ from ..prompts import CHECK_SYSTEM, EXTRACT_SYSTEM
 from ..serializers import loads_list
 from ..text import chunk_ranges, content_hash, detect_repetitions, find_quote
 from ..utils import now_iso
-from . import knowledge, names, resources, snapshots, summaries, vectors
+from . import knowledge, memory, names, resources, snapshots, summaries, vectors
 from .indexer import reindex_chapter
 
 ISSUE_TYPES = {"fact_conflict", "logic", "timeline", "repetition", "pov", "foreshadow_suggestion", "resource"}
@@ -531,12 +531,6 @@ async def _check_consistency(
     chapter: dict[str, Any], content: str, chapter_no: int
 ) -> list[dict[str, Any]]:
     book_id = int(chapter["book_id"])
-    facts = knowledge.fact_context(book_id, chapter_no, int(chapter["id"]))
-    settings_rows = db.query_all("SELECT * FROM settings WHERE book_id = ? ORDER BY id", (book_id,))
-    foreshadows = db.query_all(
-        "SELECT * FROM foreshadowings WHERE book_id = ? AND status IN ('planted','advancing') ORDER BY id",
-        (book_id,),
-    )
     chapters = db.query_all(
         "SELECT id, title, sort_order FROM chapters WHERE book_id = ? ORDER BY sort_order, id",
         (book_id,),
@@ -561,49 +555,21 @@ async def _check_consistency(
     else:
         lines.append("- （无）")
 
-    lines.append("【当前有效事实（来自既有章节）】")
-    if facts:
-        for fact in facts:
-            subject_name = (
-                fact["character_name"]
-                if fact["subject_type"] == "character"
-                else fact["setting_name"]
-            ) or "未知"
-            source = ""
-            if fact["source_chapter_id"]:
-                source = (
-                    f"（源自第{fact['source_order']}章《{fact['source_title']}》，"
-                    f"chapter_id={fact['source_chapter_id']}，"
-                    f"原文：『{(fact['source_excerpt'] or '').strip()[:120]}』）"
-                )
-            lines.append(
-                f"- [{fact['subject_type']}：{subject_name}] {fact['attribute']} = {fact['value']}{source}"
-            )
-    else:
-        lines.append("- （无）")
-
-    lines.append("【设定】")
-    if settings_rows:
-        for row in settings_rows:
-            keys = [str(k) for k in loads_list(row["keys"])]
-            key_text = f"（触发词：{'、'.join(keys)}）" if keys else ""
-            lines.append(f"- {row['name']}（{row['type']}）{key_text}：{(row['content'] or '').strip()}")
-    else:
-        lines.append("- （无）")
-
-    lines.append("【进行中的伏笔】")
-    if foreshadows:
-        for row in foreshadows:
-            lines.append(
-                f"- {row['title']}：{(row['description'] or '').strip()}"
-                f"（状态：{row['status']}；预期回收：{(row['expected_payoff'] or '').strip()}）"
-            )
-    else:
-        lines.append("- （无）")
-
-    lines.append("【资源账本（本章分析后余额）】")
-    ledger = resources.ledger_lines(book_id, chapter_no)
-    lines.extend(ledger or ["- （无）"])
+    # 长期事实 / 设定 / 伏笔 / 资源 / 跨章摘要统一走分层记忆预算，
+    # 避免长篇写作时这些条目无限增长撑爆上下文。
+    built = memory.build_layers(
+        book_id=book_id,
+        chapter_id=int(chapter["id"]),
+        chapter_no=chapter_no,
+        mode="analysis",
+        focus_text=content[:8000],
+        working_text=content,
+        include_working=False,
+        include_retrieval=False,
+    )
+    for layer in built["layers"]:
+        if layer["text"]:
+            lines.append(layer["text"])
 
     lines.append("【章节列表（evidence.chapter_id 只能引用以下值）】")
     for row in chapters:

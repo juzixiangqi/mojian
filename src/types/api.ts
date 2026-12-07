@@ -306,6 +306,39 @@ export interface QueryResponse {
   citations: Citation[]
 }
 
+/** 记忆分层：该层文本已按字符预算裁剪 */
+export interface MemoryLayer {
+  id: string
+  label: string
+  priority: number
+  chars: number
+  cap: number
+  truncated: boolean
+  /** 该层本次没有可注入内容（无数据或预算不足） */
+  skipped: boolean
+  text: string
+}
+
+export interface MemoryBudget {
+  total_chars: number
+  used_chars: number
+  remaining_chars: number
+  approx_tokens: number
+  chars_per_token: number
+}
+
+/** GET /books/{book_id}/chapters/{chapter_id}/memory-context */
+export interface MemoryContext {
+  book_id: number
+  chapter_id: number
+  chapter_sort_order: number
+  generated_at: string
+  budget: MemoryBudget
+  layers: MemoryLayer[]
+  /** 按层拼接后的最终注入文本 */
+  prompt: string
+}
+
 /** 资源账本里的一条变动（GET /books/{id}/resources、/characters/{id}/resources、快照 resources[].flows） */
 export interface ResourceFlow {
   id: string
