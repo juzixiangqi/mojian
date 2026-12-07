@@ -1,16 +1,23 @@
 /**
- * TXT 导入对话框：选文件 → 预览（编码/字数/可编辑书名/拆章）→ 导入 → 打开新书。
- * 关闭时清空所有中间状态；导入中禁用按钮与 Esc，避免留下半截状态。
+ * TXT 导入对话框：选文件 → 预览（编码/字数/可编辑书名/拆章）→ 分批导入（进度/续跑）→ 打开新书。
+ * 长篇小说走后台导入任务：关闭对话框后任务继续，重新打开按 sessionStorage 恢复进度。
  */
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent } from 'react'
-import { FileText, Upload, X } from 'lucide-react'
+import { FileText, Loader2, Upload, X } from 'lucide-react'
 import { api } from '../../services/api'
 import { useBookStore } from '../../store/useBookStore'
-import type { ImportPreview, ImportResult } from '../../types/api'
+import type { ImportJob, ImportPreview, ImportResult } from '../../types/api'
 import { toMessage } from '../../utils/format'
 
-type Phase = 'idle' | 'previewing' | 'preview' | 'importing' | 'done'
+type Phase =
+  | 'idle'
+  | 'previewing'
+  | 'preview'
+  | 'importing'
+  | 'import_error'
+  | 'poll_error'
+  | 'done'
 
 const ENCODING_OPTIONS = [
   { value: '', label: '自动识别' },
@@ -22,8 +29,47 @@ const INDEX_STATUS_TEXT: Record<string, string> = {
   fts_only: '全文检索索引已建立，向量索引会在首次保存正文或重新分析时补齐。',
 }
 
+/** 章节预览只渲染前 N 条，避免 1000+ 章的列表拖慢对话框 */
+const PREVIEW_LIMIT = 200
+const POLL_INTERVAL_MS = 800
+const POLL_MAX_RETRIES = 3
+const IMPORT_JOB_STORAGE_KEY = 'mojian.import.job'
+
 function indexStatusText(status: string): string {
   return INDEX_STATUS_TEXT[status] ?? `索引状态：${status || '未知'}`
+}
+
+function readStoredJobId(): string | null {
+  try {
+    return window.sessionStorage.getItem(IMPORT_JOB_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function storeJobId(jobId: string): void {
+  try {
+    window.sessionStorage.setItem(IMPORT_JOB_STORAGE_KEY, jobId)
+  } catch {
+    // 隐私模式或存储被禁用时只是失去恢复能力
+  }
+}
+
+function clearStoredJobId(): void {
+  try {
+    window.sessionStorage.removeItem(IMPORT_JOB_STORAGE_KEY)
+  } catch {
+    // 忽略存储异常
+  }
+}
+
+function jobPercent(job: ImportJob | null): number {
+  if (!job || job.progress.total <= 0) return 0
+  const settled = Math.min(
+    job.progress.total,
+    job.progress.completed + job.progress.failed,
+  )
+  return Math.max(0, Math.min(100, Math.round((settled / job.progress.total) * 100)))
 }
 
 export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -36,15 +82,16 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ImportResult | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [jobId, setJobId] = useState<string | null>(null)
+  const [job, setJob] = useState<ImportJob | null>(null)
 
   const dialogRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   /** 避免父组件每次渲染都重建监听 */
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-  /** Esc 监听只绑定一次，用 ref 读取最新阶段 */
-  const phaseRef = useRef(phase)
-  phaseRef.current = phase
+  const openRef = useRef(open)
+  openRef.current = open
 
   const reset = () => {
     setFile(null)
@@ -56,24 +103,29 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
     setError(null)
     setResult(null)
     setDragging(false)
+    setJobId(null)
+    setJob(null)
   }
 
-  const busy = phase === 'importing' || phase === 'previewing'
+  const busy = phase === 'importing' || phase === 'previewing' || phase === 'poll_error'
 
   const close = () => {
-    if (phase === 'importing') return
-    reset()
+    // 导入任务在后台继续：保留 sessionStorage 记录，下次打开恢复进度。
+    if (phase !== 'importing' && phase !== 'poll_error') {
+      reset()
+      if (phase === 'done' || phase === 'import_error') clearStoredJobId()
+    }
     onCloseRef.current()
   }
 
   useEffect(() => {
     if (!open) return
+    resumeStoredJob()
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || phaseRef.current === 'importing') return
+      if (event.key !== 'Escape') return
       event.stopPropagation()
-      reset()
-      onCloseRef.current()
+      close()
     }
     window.addEventListener('keydown', handleKeyDown)
     dialogRef.current?.focus()
@@ -82,9 +134,74 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
       // 关闭后焦点回到触发按钮
       previous?.focus()
     }
-    // phase 变化不需要重绑监听，用 ref 读取最新值
+    // 只在开合变化时执行；close 使用 ref 读取最新阶段
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  // 轮询后台导入任务
+  useEffect(() => {
+    if (!open || !jobId || phase !== 'importing') return
+    let cancelled = false
+    let timer: number | null = null
+    let failedAttempts = 0
+
+    const tick = async () => {
+      try {
+        const next = await api.getImportJob(jobId)
+        if (cancelled) return
+        failedAttempts = 0
+        setError(null)
+        setJob(next)
+        if (next.status === 'done' && next.result) {
+          clearStoredJobId()
+          setResult(next.result)
+          setPhase('done')
+          await useBookStore.getState().refreshBooks(next.result.book_id)
+          return
+        }
+        if (next.status === 'error' || next.status === 'canceled') {
+          setError(
+            next.message ||
+              (next.status === 'canceled' ? '导入已取消，可继续或重新导入。' : '导入失败'),
+          )
+          setPhase('import_error')
+          return
+        }
+      } catch (requestError) {
+        if (cancelled) return
+        failedAttempts += 1
+        if (failedAttempts < POLL_MAX_RETRIES) {
+          timer = window.setTimeout(() => void tick(), POLL_INTERVAL_MS)
+          return
+        }
+        setError(toMessage(requestError))
+        setPhase('poll_error')
+        return
+      }
+      timer = window.setTimeout(() => void tick(), POLL_INTERVAL_MS)
+    }
+
+    void tick()
+    return () => {
+      cancelled = true
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [open, jobId, phase])
+
+  function resumeStoredJob() {
+    const storedJobId = readStoredJobId()
+    if (!storedJobId) {
+      reset()
+      return
+    }
+    setFile(null)
+    setPreview(null)
+    setResult(null)
+    setError(null)
+    setJobId(storedJobId)
+    setJob(null)
+    setPhase('importing')
+  }
 
   const runPreview = async (target: File, overrideEncoding?: string) => {
     setPhase('previewing')
@@ -124,24 +241,65 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
     if (!file) return
     setPhase('importing')
     setError(null)
+    setJob(null)
+    setResult(null)
     try {
-      const imported = await api.importBook(file, {
+      const started = await api.startImportJob(file, {
         title: title.trim() || undefined,
         split,
         encoding: encoding || undefined,
       })
-      setResult(imported)
-      setPhase('done')
-      // 刷新书籍列表并打开新书的第一个章节
-      await useBookStore.getState().refreshBooks(imported.book_id)
+      storeJobId(started.job_id)
+      setJobId(started.job_id)
+      setJob({
+        status: 'pending',
+        progress: {
+          total: started.total,
+          completed: 0,
+          failed: 0,
+          current_chapter_id: null,
+          current_chapter_title: null,
+          issues_found: 0,
+        },
+        message: '排队中',
+      })
     } catch (requestError) {
-      // 保留文件与预览，方便改完编码/书名重试
       setError(toMessage(requestError))
       setPhase('preview')
     }
   }
 
+  const handleResume = async () => {
+    if (!jobId) return
+    setPhase('importing')
+    setError(null)
+    try {
+      await api.resumeJob(jobId)
+    } catch (requestError) {
+      // 后台可能已自动恢复（409 无需续跑），改为轮询确认最新状态。
+      setError(toMessage(requestError))
+    }
+  }
+
+  const handleRetryImport = () => {
+    clearStoredJobId()
+    setJobId(null)
+    setJob(null)
+    setError(null)
+    if (file && preview) {
+      setPhase('preview')
+    } else {
+      reset()
+    }
+  }
+
   if (!open) return null
+
+  const percent = jobPercent(job)
+  const importing = phase === 'importing'
+  const importFailed = phase === 'import_error'
+  const pollFailed = phase === 'poll_error'
+  const previewChapters = preview?.chapters.slice(0, PREVIEW_LIMIT) ?? []
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -162,8 +320,7 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
             title="关闭"
             aria-label="关闭"
             onClick={close}
-            disabled={phase === 'importing'}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -186,6 +343,85 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
                 </ul>
               ) : null}
               <p className="text-[12px] text-muted">新书已经加入书籍列表，并打开了第一章。</p>
+            </div>
+          ) : importing || importFailed || pollFailed ? (
+            <div className="space-y-3" aria-live="polite">
+              <div className="flex items-baseline justify-between text-[12px] text-muted">
+                <span>
+                  {importFailed ? '导入中断' : pollFailed ? '读取进度中断' : '正在导入…'}
+                </span>
+                <span className="font-mono text-ink">{percent}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                aria-label="TXT 导入进度"
+                className="h-1.5 overflow-hidden rounded-full bg-border"
+              >
+                <div className="h-full rounded-full bg-ink transition-all" style={{ width: `${percent}%` }} />
+              </div>
+              {job ? (
+                <p className="text-[12px] text-muted">
+                  已导入 <span className="font-mono text-ink">{job.progress.completed}</span> /{' '}
+                  <span className="font-mono text-ink">{job.progress.total}</span> 章
+                  {job.progress.current_chapter_title ? (
+                    <>
+                      {' '}· 当前：<span className="text-ink">{job.progress.current_chapter_title}</span>
+                    </>
+                  ) : null}
+                </p>
+              ) : (
+                <p className="flex items-center gap-1.5 text-[12px] text-muted">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  正在读取导入任务…
+                </p>
+              )}
+              {job?.message ? <p className="text-[12px] text-muted">{job.message}</p> : null}
+              {importing ? (
+                <p className="text-[12px] leading-relaxed text-muted">
+                  长篇小说会分批写入；关闭对话框不会停止任务，重新打开会继续显示进度。
+                </p>
+              ) : null}
+              {pollFailed ? (
+                <p className="text-[12px] leading-relaxed text-muted">
+                  暂时无法读取任务进度，后台任务不受影响；可以重试读取或关闭后稍后再看。
+                </p>
+              ) : null}
+              {error ? <p className="text-[12px] leading-relaxed text-error">{error}</p> : null}
+              {pollFailed && jobId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null)
+                    setPhase('importing')
+                  }}
+                  className="rounded-md bg-ink px-3 py-1.5 text-[12px] text-bg hover:opacity-90"
+                >
+                  重试读取
+                </button>
+              ) : null}
+              {importFailed ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {jobId ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleResume()}
+                      className="rounded-md bg-ink px-3 py-1.5 text-[12px] text-bg hover:opacity-90"
+                    >
+                      继续导入
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={handleRetryImport}
+                    className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink hover:bg-hover"
+                  >
+                    {file ? '重新导入' : '重新选择文件'}
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="space-y-4">
@@ -313,9 +549,16 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
                   </fieldset>
 
                   <div>
-                    <p className="text-[12px] text-muted">章节预览</p>
+                    <p className="text-[12px] text-muted">
+                      章节预览
+                      {preview.chapters.length > PREVIEW_LIMIT ? (
+                        <span className="ml-1 text-muted">
+                          （仅展示前 {PREVIEW_LIMIT} 章，共 {preview.chapters.length} 章）
+                        </span>
+                      ) : null}
+                    </p>
                     <ul className="mt-1 max-h-[220px] space-y-1 overflow-y-auto rounded-md border border-border bg-bg p-2">
-                      {preview.chapters.map((chapter) => (
+                      {previewChapters.map((chapter) => (
                         <li key={`${chapter.index}-${chapter.title}`} className="text-[12px] leading-relaxed">
                           <span className="text-ink">
                             {chapter.index}. {chapter.title || '未命名章节'}
@@ -339,7 +582,9 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
                 </>
               ) : null}
 
-              {error ? <p className="text-[12px] leading-relaxed text-error">{error}</p> : null}
+              {error ? (
+                <p className="text-[12px] leading-relaxed text-error">{error}</p>
+              ) : null}
             </div>
           )}
         </div>
@@ -353,13 +598,20 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
             >
               完成
             </button>
+          ) : importing || pollFailed ? (
+            <button
+              type="button"
+              onClick={close}
+              className="rounded-md border border-border px-3 py-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink"
+            >
+              关闭（后台继续）
+            </button>
           ) : (
             <>
               <button
                 type="button"
                 onClick={close}
-                disabled={phase === 'importing'}
-                className="rounded-md border border-border px-3 py-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+                className="rounded-md border border-border px-3 py-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink"
               >
                 取消
               </button>
@@ -369,7 +621,7 @@ export function ImportTxtDialog({ open, onClose }: { open: boolean; onClose: () 
                 disabled={!file || !preview || phase !== 'preview'}
                 className="rounded-md bg-ink px-3 py-1.5 text-[12px] text-bg hover:opacity-90 disabled:opacity-40"
               >
-                {phase === 'importing' ? '导入中…' : '确认导入'}
+                确认导入
               </button>
             </>
           )}

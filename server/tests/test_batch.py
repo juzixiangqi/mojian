@@ -255,6 +255,60 @@ def test_single_chapter_failure_does_not_fail_job(
     assert snapshot["failed"] == 1
 
 
+def test_resume_continues_from_cursor(
+    client, create_book, create_chapter, monkeypatch
+):
+    """中断的任务从 payload.cursor 继续，已完成章节不重复分析。"""
+    from app import jobs
+
+    book = create_book("续跑批量")
+    chapters = [
+        create_chapter(book["id"], f"第{index}章", index, f"正文{index}。")
+        for index in range(1, 4)
+    ]
+    timestamp = now_iso()
+    payload = {
+        "chapter_ids": [chapter["id"] for chapter in chapters],
+        "cursor": 1,
+        "stats": {
+            "completed": 1,
+            "failed": 0,
+            "issues_found": 0,
+            "summaries_written": 0,
+        },
+        "failures": [],
+    }
+    job_id = db.execute(
+        """INSERT INTO jobs(type, target_id, status, progress, message, payload,
+                            progress_json, created_at, updated_at)
+           VALUES('analyze_batch', ?, 'queued', 33, '排队中', ?, ?, ?, ?)""",
+        (
+            book["id"],
+            json.dumps(payload, ensure_ascii=False),
+            json.dumps(
+                batch.progress_payload(3, completed=1), ensure_ascii=False
+            ),
+            timestamp,
+            timestamp,
+        ),
+    )
+    calls: list[int] = []
+
+    async def fake_run_analysis(target_id: int, progress):
+        calls.append(target_id)
+        return {"issues_created": 1}
+
+    monkeypatch.setattr(batch, "run_analysis", fake_run_analysis)
+    asyncio.run(jobs.job_queue._run_job(job_id))
+
+    row = db.query_one("SELECT status, result FROM jobs WHERE id = ?", (job_id,))
+    assert row["status"] == "done"
+    result = json.loads(row["result"])
+    assert calls == [chapters[1]["id"], chapters[2]["id"]]
+    assert result["total"] == 3
+    assert result["completed"] == 3
+
+
 def test_cancel_takes_effect_between_chapters(
     client, create_book, create_chapter, monkeypatch
 ):

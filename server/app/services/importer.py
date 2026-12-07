@@ -12,7 +12,8 @@ from ..text import chunk_ranges, count_words, fts_text
 from ..utils import now_iso
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
-MAX_CHAPTERS = 500
+# 分批写入的批大小：导入任务每批提交一次，进度可观测、中断后可续跑。
+IMPORT_BATCH_SIZE = 200
 
 _CN_NUM = "〇零一二三四五六七八九十百千万亿两"
 _HEADING_RE = re.compile(
@@ -170,8 +171,6 @@ def split_chapters(
 
     if not chapters:
         raise ImportError400("没有可导入的非空章节")
-    if len(chapters) > MAX_CHAPTERS:
-        raise ImportError400(f"章节数超过上限 {MAX_CHAPTERS}")
     return chapters, warnings
 
 
@@ -213,6 +212,53 @@ def _unique_title(conn, base: str) -> str:
     return f"{base}（{index}）"
 
 
+def insert_chapter_range(
+    conn,
+    book_id: int,
+    chapters: list[dict[str, Any]],
+    start: int,
+    end: int,
+    timestamp: str,
+) -> int:
+    """把 chapters[start:end] 写入数据库，返回实际写入的结束下标。
+
+    每一批调用方自行包事务；中断后按已写入章节数继续，不会重复插入。
+    """
+    settings = get_settings()
+    stop = min(end, len(chapters))
+    for offset in range(max(0, start), stop):
+        chapter = chapters[offset]
+        content = chapter["content"]
+        chapter_id = conn.execute(
+            """INSERT INTO chapters(book_id, title, sort_order, content, word_count,
+                                    created_at, updated_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (
+                book_id,
+                chapter["title"][:200],
+                offset + 1,
+                content,
+                count_words(content),
+                timestamp,
+                timestamp,
+            ),
+        ).lastrowid
+        ranges = chunk_ranges(
+            content, settings.max_chunk_chars, settings.chunk_overlap
+        )
+        for seq, (chunk_start, chunk_end) in enumerate(ranges):
+            text_piece = content[chunk_start:chunk_end]
+            chunk_id = conn.execute(
+                "INSERT INTO chunks(chapter_id, seq, text) VALUES(?,?,?)",
+                (chapter_id, seq, text_piece),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO chunks_fts(rowid, text) VALUES(?,?)",
+                (chunk_id, fts_text(text_piece)),
+            )
+    return stop
+
+
 def import_txt(
     data: bytes,
     filename: str,
@@ -232,7 +278,6 @@ def import_txt(
         "向量索引已跳过（index_status=fts_only），将在首次保存正文或重新分析时补齐"
     )
 
-    settings = get_settings()
     timestamp = now_iso()
     with db.transaction() as conn:
         final_title = _unique_title(conn, book_title)
@@ -240,33 +285,7 @@ def import_txt(
             "INSERT INTO books(title, created_at, updated_at) VALUES(?,?,?)",
             (final_title, timestamp, timestamp),
         ).lastrowid
-        for sort_order, chapter in enumerate(chapters, start=1):
-            content = chapter["content"]
-            chapter_id = conn.execute(
-                """INSERT INTO chapters(book_id, title, sort_order, content, word_count,
-                                        created_at, updated_at)
-                   VALUES(?,?,?,?,?,?,?)""",
-                (
-                    book_id,
-                    chapter["title"][:200],
-                    sort_order,
-                    content,
-                    count_words(content),
-                    timestamp,
-                    timestamp,
-                ),
-            ).lastrowid
-            ranges = chunk_ranges(content, settings.max_chunk_chars, settings.chunk_overlap)
-            for seq, (start, end) in enumerate(ranges):
-                text_piece = content[start:end]
-                chunk_id = conn.execute(
-                    "INSERT INTO chunks(chapter_id, seq, text) VALUES(?,?,?)",
-                    (chapter_id, seq, text_piece),
-                ).lastrowid
-                conn.execute(
-                    "INSERT INTO chunks_fts(rowid, text) VALUES(?,?)",
-                    (chunk_id, fts_text(text_piece)),
-                )
+        insert_chapter_range(conn, book_id, chapters, 0, len(chapters), timestamp)
 
     return {
         "book_id": int(book_id),

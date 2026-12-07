@@ -25,12 +25,16 @@ import type {
   ForeshadowingInput,
   ForeshadowingPatch,
   ForeshadowStatus,
+  ImportJob,
+  ImportJobStart,
+  ImportResult,
   Issue,
   IssueStatus,
   Job,
   QueryResponse,
   RelatedClue,
   ResourceBalance,
+  ResumeJobResult,
   SaveContentResult,
   Setting,
   SettingInput,
@@ -73,6 +77,20 @@ interface MockJob {
 
 const JOB_PENDING_MS = 400
 const JOB_TOTAL_MS = 2400
+
+/** mock 模式下导入任务同步完成，保留任务视图供前端轮询 */
+const importJobs = new Map<string, ImportJob>()
+
+function emptyProgress(total = 0) {
+  return {
+    total,
+    completed: 0,
+    failed: 0,
+    current_chapter_id: null,
+    current_chapter_title: null,
+    issues_found: 0,
+  }
+}
 
 let idCounter = 0
 function createId(prefix: string): string {
@@ -698,6 +716,45 @@ function buildCheckupReport(bookId: string): CheckupReport {
   }
 }
 
+async function importBookImpl(
+  file: File,
+  input: { title?: string; split: 'auto' | 'single'; encoding?: string },
+): Promise<ImportResult> {
+  await delay(240)
+  const decoded = await decodeImportFile(file, input.encoding)
+  const baseTitle = input.title?.trim() || suggestedTitleFromName(file.name)
+  const uniqueTitle = state.books.some((book) => book.title === baseTitle) ? `${baseTitle}（导入）` : baseTitle
+  const now = new Date().toISOString()
+  const book: Book = { id: createId('book'), title: uniqueTitle, created_at: now, updated_at: now }
+  state.books.push(book)
+
+  const chapters = splitImportText(decoded.text, input.split)
+  chapters.forEach((chapter, index) => {
+    const id = createId('ch')
+    state.chapters[id] = {
+      id,
+      book_id: book.id,
+      title: chapter.title.slice(0, 120),
+      sort_order: index + 1,
+      content: chapter.content,
+      word_count: countWords(chapter.content),
+      updated_at: now,
+    }
+    state.issues[id] = []
+  })
+
+  return {
+    book_id: book.id,
+    chapters_created: chapters.length,
+    total_chars: decoded.text.length,
+    index_status: 'fts_only',
+    warnings: [
+      ...decoded.warnings,
+      '向量索引待首次保存或重新分析补齐（index_status=fts_only）',
+    ],
+  }
+}
+
 export const mockApi: MoJianApi = {
   async listBooks() {
     await delay(120)
@@ -1139,38 +1196,42 @@ export const mockApi: MoJianApi = {
   },
 
   async importBook(file: File, input: { title?: string; split: 'auto' | 'single'; encoding?: string }) {
-    await delay(240)
-    const decoded = await decodeImportFile(file, input.encoding)
-    const baseTitle = input.title?.trim() || suggestedTitleFromName(file.name)
-    const uniqueTitle = state.books.some((book) => book.title === baseTitle) ? `${baseTitle}（导入）` : baseTitle
-    const now = new Date().toISOString()
-    const book: Book = { id: createId('book'), title: uniqueTitle, created_at: now, updated_at: now }
-    state.books.push(book)
+    return importBookImpl(file, input)
+  },
 
-    const chapters = splitImportText(decoded.text, input.split)
-    chapters.forEach((chapter, index) => {
-      const id = createId('ch')
-      state.chapters[id] = {
-        id,
-        book_id: book.id,
-        title: chapter.title.slice(0, 120),
-        sort_order: index + 1,
-        content: chapter.content,
-        word_count: countWords(chapter.content),
-        updated_at: now,
-      }
-      state.issues[id] = []
+  async startImportJob(
+    file: File,
+    input: { title?: string; split: 'auto' | 'single'; encoding?: string },
+  ): Promise<ImportJobStart> {
+    const result = await importBookImpl(file, input)
+    const jobId = createId('import')
+    importJobs.set(jobId, {
+      status: 'done',
+      progress: { ...emptyProgress(result.chapters_created), completed: result.chapters_created },
+      message: '导入完成',
+      result,
     })
-
     return {
-      book_id: book.id,
-      chapters_created: chapters.length,
-      total_chars: decoded.text.length,
-      index_status: 'fts_only',
-      warnings: [
-        ...decoded.warnings,
-        '向量索引待首次保存或重新分析补齐（index_status=fts_only）',
-      ],
+      job_id: jobId,
+      total: result.chapters_created,
+      encoding: input.encoding ?? 'utf-8',
+      suggested_title: result.chapters_created > 0 ? file.name.replace(/\.[^.]+$/, '') : '',
+      warnings: result.warnings,
     }
+  },
+
+  async getImportJob(jobId: string): Promise<ImportJob> {
+    const job = importJobs.get(jobId)
+    if (!job) throw new Error('任务不存在')
+    return clone(job)
+  },
+
+  async resumeJob(jobId: string): Promise<ResumeJobResult> {
+    const job = importJobs.get(jobId)
+    if (!job) throw new Error('任务不存在')
+    if (job.status === 'done') throw new Error('任务已结束，无需续跑')
+    job.status = 'done'
+    job.result = job.result ?? null
+    return { status: 'done' }
   },
 }

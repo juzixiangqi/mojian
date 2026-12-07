@@ -10,6 +10,8 @@ from .plugins.registry import plugin_registry
 from .services.analysis import run_analysis
 from .services.batch import BATCH_JOB_TYPE, JobCanceled, run_book_batch
 from .services.embeddings import EmbeddingError
+from .services.import_jobs import IMPORT_JOB_TYPE, run_import_job
+from .services.importer import ImportError400
 from .services.vectors import VectorError
 from .utils import now_iso
 
@@ -61,9 +63,13 @@ class JobQueue:
         if not job:
             return
         is_batch = str(job["type"]) == BATCH_JOB_TYPE
+        is_import = str(job["type"]) == IMPORT_JOB_TYPE
+        start_message = (
+            "开始批量分析" if is_batch else "开始导入" if is_import else "开始分析"
+        )
         db.execute(
-            "UPDATE jobs SET status = 'running', progress = 0, message = ?, updated_at = ? WHERE id = ?",
-            ("开始批量分析" if is_batch else "开始分析", now_iso(), job_id),
+            "UPDATE jobs SET status = 'running', progress = ?, message = ?, updated_at = ? WHERE id = ?",
+            (int(job["progress"] or 0), start_message, now_iso(), job_id),
         )
 
         def progress(percent: int, message: str) -> None:
@@ -76,6 +82,13 @@ class JobQueue:
             if is_batch:
                 result = await run_book_batch(int(job["target_id"]), job_id, progress)
                 _finish_batch_job(job_id, result, status="done", message="批量分析完成")
+            elif is_import:
+                # 分批写库是同步 SQLite 操作，放线程里避免阻塞事件循环。
+                result = await asyncio.to_thread(run_import_job, job_id, progress)
+                db.execute(
+                    "UPDATE jobs SET status = 'done', progress = 100, message = ?, result = ?, updated_at = ? WHERE id = ?",
+                    ("导入完成", json.dumps(result, ensure_ascii=False), now_iso(), job_id),
+                )
             else:
                 handler = plugin_registry.resolve_job_type(str(job["type"]))
                 if handler is None:
@@ -142,6 +155,8 @@ def _finish_batch_job(
 
 
 def _friendly_error(exc: Exception) -> str:
+    if isinstance(exc, ImportError400):
+        return str(exc)[:500]
     if isinstance(exc, llm.LLMError):
         detail = str(exc).strip()[:300]
         return (

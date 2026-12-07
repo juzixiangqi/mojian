@@ -9,7 +9,7 @@ from ..jobs import job_queue
 from ..routers.content import get_book_or_404, get_chapter_or_404
 from ..schemas import BatchAnalyzeRequest, IssuePatch, QueryRequest
 from ..serializers import issue_out, job_out
-from ..services import batch, qa, summaries
+from ..services import batch, import_jobs, qa, summaries
 from ..services.embeddings import EmbeddingError
 from ..services.vectors import VectorError
 from ..text import content_hash
@@ -259,13 +259,35 @@ def cancel_job(job_id: int) -> dict:
         raise HTTPException(
             status_code=409, detail=f"任务已结束（状态：{job['status']}），无法取消"
         )
-    if job["type"] != batch.BATCH_JOB_TYPE:
+    if job["type"] not in (batch.BATCH_JOB_TYPE, import_jobs.IMPORT_JOB_TYPE):
         raise HTTPException(status_code=409, detail="该任务不支持取消")
     db.execute(
         "UPDATE jobs SET cancel_requested = 1, message = ?, updated_at = ? WHERE id = ?",
         ("已请求取消，将在当前章节结束后停止", now_iso(), job_id),
     )
     return {"status": "canceling"}
+
+
+@router.post("/jobs/{job_id}/resume")
+async def resume_job(job_id: int) -> dict:
+    """从中断处继续导入或批量分析：保留已完成章节与进度。"""
+    job = db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+    if not job:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if job["type"] not in (batch.BATCH_JOB_TYPE, import_jobs.IMPORT_JOB_TYPE):
+        raise HTTPException(status_code=409, detail="该任务不支持续跑")
+    if job["status"] not in ("error", "canceled"):
+        raise HTTPException(
+            status_code=409, detail=f"任务当前状态为 {job['status']}，无需续跑"
+        )
+    if job["type"] == import_jobs.IMPORT_JOB_TYPE and not import_jobs.upload_available(job):
+        raise HTTPException(status_code=409, detail="导入暂存文件已失效，请重新导入")
+    db.execute(
+        "UPDATE jobs SET status = 'queued', cancel_requested = 0, message = ?, updated_at = ? WHERE id = ?",
+        ("排队中（从上次进度继续）", now_iso(), job_id),
+    )
+    await job_queue.enqueue(job_id)
+    return {"status": "queued"}
 
 
 @router.get("/chapters/{chapter_id}/summary")

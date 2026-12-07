@@ -176,19 +176,49 @@ def _error_text(exc: Exception) -> str:
 async def run_book_batch(
     book_id: int, job_id: int, progress: ProgressFn
 ) -> dict[str, Any]:
-    """逐章执行现有单章分析；单章失败只记入 failures，不中断整个任务。"""
-    payload = _load_payload(db.query_one("SELECT payload FROM jobs WHERE id = ?", (job_id,)))
+    """逐章执行现有单章分析；单章失败只记入 failures，不中断整个任务。
+
+    进度游标与计数写入 job.payload：取消或服务重启后从下一章继续，
+    已完成的章节不会重复分析。
+    """
+    job = db.query_one("SELECT payload FROM jobs WHERE id = ?", (job_id,))
+    payload = _load_payload(job)
     chapter_ids = [int(chapter_id) for chapter_id in payload.get("chapter_ids") or []]
     total = len(chapter_ids)
-    completed = 0
-    failed = 0
-    issues_found = 0
-    summaries_written = 0
-    failures: list[dict[str, Any]] = []
+    cursor = max(0, min(total, int(payload.get("cursor") or 0)))
+    stats = payload.get("stats")
+    if not isinstance(stats, dict):
+        stats = {}
+    completed = max(0, int(stats.get("completed") or 0))
+    failed = max(0, int(stats.get("failed") or 0))
+    issues_found = max(0, int(stats.get("issues_found") or 0))
+    summaries_written = max(0, int(stats.get("summaries_written") or 0))
+    stored_failures = payload.get("failures")
+    failures: list[dict[str, Any]] = (
+        [item for item in stored_failures if isinstance(item, dict)]
+        if isinstance(stored_failures, list)
+        else []
+    )
     started = time.monotonic()
+
+    def save_cursor(next_cursor: int) -> None:
+        payload["cursor"] = next_cursor
+        payload["stats"] = {
+            "completed": completed,
+            "failed": failed,
+            "issues_found": issues_found,
+            "summaries_written": summaries_written,
+        }
+        payload["failures"] = failures
+        db.execute(
+            "UPDATE jobs SET payload = ?, updated_at = ? WHERE id = ?",
+            (_json(payload), now_iso(), job_id),
+        )
+
     _write_progress(job_id, total, completed, failed, None, None, issues_found)
 
-    for chapter_id in chapter_ids:
+    for index in range(cursor, total):
+        chapter_id = chapter_ids[index]
         # 取消只在章节之间生效：当前章会跑完，已完成章节的结果保留。
         if _cancel_requested(job_id):
             raise JobCanceled(
@@ -205,6 +235,7 @@ async def run_book_batch(
             failures.append(
                 {"chapter_id": chapter_id, "title": "", "error": "章节不存在或已删除"}
             )
+            save_cursor(index + 1)
             _write_progress(job_id, total, completed, failed, None, None, issues_found)
             continue
         title = str(chapter["title"] or "")
@@ -222,6 +253,7 @@ async def run_book_batch(
             failures.append(
                 {"chapter_id": chapter_id, "title": title, "error": _error_text(exc)}
             )
+        save_cursor(index + 1)
         _write_progress(job_id, total, completed, failed, None, None, issues_found)
 
     return _summary(

@@ -41,6 +41,8 @@ import type {
   TimelineEvent,
   ImportPreview,
   ImportResult,
+  ImportJob,
+  ImportJobStart,
 } from '../types/api'
 
 /** 后端 id 是整数，前端类型统一用字符串 */
@@ -352,6 +354,14 @@ export interface BackendImportResult {
   warnings: string[]
 }
 
+export interface BackendImportJobStart {
+  job_id: number
+  total: number
+  encoding: string
+  suggested_title: string
+  warnings: string[]
+}
+
 /** 后端 severity 为 error | warning | info，前端按 高/中/低 展示 */
 function mapSeverity(raw: string): IssueSeverity {
   if (raw === 'error') return 'high'
@@ -485,6 +495,30 @@ export function mapBatchAnalyzeJob(raw: BackendBatchAnalyzeJob): BatchAnalyzeJob
     job_id: asId(raw.job_id),
     total: raw.total ?? 0,
     skipped: raw.skipped ?? 0,
+  }
+}
+
+export function mapImportJobStart(raw: BackendImportJobStart): ImportJobStart {
+  return {
+    job_id: asId(raw.job_id),
+    total: raw.total ?? 0,
+    encoding: raw.encoding ?? '',
+    suggested_title: raw.suggested_title ?? '',
+    warnings: raw.warnings ?? [],
+  }
+}
+
+/** 导入任务复用 /jobs/{id}，result 形状与同步导入一致 */
+export function mapImportJob(raw: BackendJob): ImportJob {
+  const result =
+    raw.result && typeof raw.result === 'object'
+      ? mapImportResult(raw.result as BackendImportResult)
+      : null
+  return {
+    status: mapJobStatus(raw.status),
+    progress: mapJobProgress(raw.progress),
+    message: raw.message,
+    result,
   }
 }
 

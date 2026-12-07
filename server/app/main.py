@@ -11,14 +11,33 @@ from . import db
 from .jobs import job_queue
 from .plugins.manager import plugin_manager
 from .routers import analysis, content, importer, knowledge, plugins, resources, snapshots
+from .services import import_jobs
+from .services.batch import BATCH_JOB_TYPE
 from .utils import now_iso
+
+
+def _resumable_jobs() -> list[dict]:
+    """服务重启前未完成、且可以安全续跑的任务。"""
+    rows = db.query_all(
+        "SELECT * FROM jobs WHERE status IN ('queued', 'running') ORDER BY id"
+    )
+    result = []
+    for row in rows:
+        if row.get("cancel_requested"):
+            continue
+        if row["type"] == BATCH_JOB_TYPE:
+            result.append(row)
+        elif row["type"] == import_jobs.IMPORT_JOB_TYPE and import_jobs.upload_available(row):
+            result.append(row)
+    return result
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    resumable = _resumable_jobs()
     db.execute(
-        """UPDATE jobs SET status = 'error', message = '服务重启，任务中断，请重新分析', updated_at = ?
+        """UPDATE jobs SET status = 'error', message = '服务重启，任务中断', updated_at = ?
            WHERE status IN ('queued', 'running')""",
         (now_iso(),),
     )
@@ -26,6 +45,12 @@ async def lifespan(app: FastAPI):
     for plugin_id, plugin_router in plugin_manager.routers():
         app.include_router(plugin_router, prefix=f"/api/plugins/{plugin_id}")
     await job_queue.start()
+    for job in resumable:
+        db.execute(
+            "UPDATE jobs SET status = 'queued', message = ?, updated_at = ? WHERE id = ?",
+            ("服务重启后继续", now_iso(), job["id"]),
+        )
+        await job_queue.enqueue(int(job["id"]))
     try:
         yield
     finally:

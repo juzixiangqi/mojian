@@ -28,11 +28,14 @@ import type {
   ForeshadowStatus,
   ImportPreview,
   ImportResult,
+  ImportJob,
+  ImportJobStart,
   Issue,
   IssueStatus,
   Job,
   QueryResponse,
   ResourceBalance,
+  ResumeJobResult,
   SaveContentResult,
   Setting,
   SettingInput,
@@ -104,6 +107,14 @@ export interface MoJianApi {
     file: File,
     input: { title?: string; split: 'auto' | 'single'; encoding?: string },
   ): Promise<ImportResult>
+  /** 长篇小说分批导入：立即返回任务，轮询 getImportJob 获取进度/结果 */
+  startImportJob(
+    file: File,
+    input: { title?: string; split: 'auto' | 'single'; encoding?: string },
+  ): Promise<ImportJobStart>
+  getImportJob(jobId: string): Promise<ImportJob>
+  /** 从中断处继续导入或批量分析 */
+  resumeJob(jobId: string): Promise<ResumeJobResult>
 
   // 全书体检（批量分析）
   getAnalysisCandidates(bookId: string): Promise<AnalysisCandidates>

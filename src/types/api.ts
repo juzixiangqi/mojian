@@ -446,8 +446,30 @@ export interface BatchAnalyzeJob {
   skipped: number
 }
 
+/** POST /import/jobs 的 202 响应：长篇小说分批导入任务 */
+export interface ImportJobStart {
+  job_id: string
+  total: number
+  encoding: string
+  suggested_title: string
+  warnings: string[]
+}
+
+/** GET /jobs/{id} 中导入任务的视图 */
+export interface ImportJob {
+  status: JobStatus
+  progress: JobProgress
+  message?: string
+  result?: ImportResult | null
+}
+
 /** POST /jobs/{id}/cancel */
 export interface CancelJobResult {
+  status: string
+}
+
+/** POST /jobs/{id}/resume */
+export interface ResumeJobResult {
   status: string
 }
 
